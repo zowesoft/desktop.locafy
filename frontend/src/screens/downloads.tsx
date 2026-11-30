@@ -1,14 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Events } from "@wailsio/runtime";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import * as DownloadsService from "../../bindings/locafy.dev/desktop/internal/downloads/service";
-import type { Installable, Job } from "../../bindings/locafy.dev/desktop/internal/downloads/models";
+import type { Installable, Job, Update } from "../../bindings/locafy.dev/desktop/internal/downloads/models";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 const jobsKey = ["downloads"] as const;
+const updatesKey = ["downloads", "updates"] as const;
 
 /*
  * The machine's install jobs. The engine emits downloads:jobs for every row
@@ -19,6 +30,7 @@ export function useInstallJobs() {
   useEffect(() => {
     const off = Events.On("downloads:jobs", () => {
       client.invalidateQueries({ queryKey: jobsKey });
+      client.invalidateQueries({ queryKey: updatesKey });
     });
     return () => off();
     // The client is stable.
@@ -27,6 +39,15 @@ export function useInstallJobs() {
   return useQuery({
     queryKey: jobsKey,
     queryFn: async () => (await DownloadsService.List()) ?? [],
+  });
+}
+
+/* The engine compares every managed copy on disk with the catalogue version,
+ * so a version change in the catalogue shows up as an update by itself. */
+function useUpdates() {
+  return useQuery({
+    queryKey: updatesKey,
+    queryFn: async () => (await DownloadsService.Updates()) ?? [],
   });
 }
 
@@ -43,15 +64,45 @@ function useInstallables() {
 export function DownloadsScreen() {
   const jobs = useInstallJobs();
   const installables = useInstallables();
+  const updates = useUpdates();
   const client = useQueryClient();
-  const refresh = () => client.invalidateQueries({ queryKey: jobsKey });
+  const refresh = () => {
+    client.invalidateQueries({ queryKey: jobsKey });
+    client.invalidateQueries({ queryKey: updatesKey });
+  };
+  const updateByKind = new Map((updates.data ?? []).map((entry) => [entry.kind, entry]));
   const entries = jobs.data ?? [];
   const running = entries.filter((job) => job.state === "running" || job.state === "queued");
   const finished = entries.filter((job) => job.state !== "running" && job.state !== "queued");
 
+  // The folder an uninstall just deleted, so the screen can say where the
+  // files went instead of leaving their absence unexplained.
+  const [removed, setRemoved] = useState<{ label: string; path: string } | null>(null);
+
   const install = useMutation({
-    mutationFn: (kindID: string) => DownloadsService.Install(kindID),
+    mutationFn: (offer: { kind: string; version: string }) =>
+      DownloadsService.InstallVersion(offer.kind, offer.version),
     onSuccess: refresh,
+  });
+  // Ask each vendor for its newest version once per screen visit. The engine
+  // caches the answers and the check is bounded, so an offline machine just
+  // keeps the versions this release knows.
+  const checkLatest = useMutation({
+    mutationFn: () => DownloadsService.CheckLatest(),
+    onSuccess: refresh,
+  });
+  useEffect(() => {
+    checkLatest.mutate();
+    // Once, on open; the mutation object is not stable across renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const unreachable = checkLatest.data?.failed ?? [];
+  const uninstall = useMutation({
+    mutationFn: (entry: Job) => DownloadsService.Uninstall(entry.id),
+    onSuccess: (path, entry) => {
+      setRemoved({ label: entry.label, path });
+      refresh();
+    },
   });
   const retry = useMutation({
     mutationFn: (id: string) => DownloadsService.Retry(id),
@@ -84,22 +135,45 @@ export function DownloadsScreen() {
           </p>
         ) : (
           <>
+            {removed && (
+              <div role="status" className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm">
+                <span className="font-medium">Deleted {removed.label}.</span>{" "}
+                The folder <span className="break-all font-mono text-[11px]">{removed.path}</span> and
+                everything in it are gone from disk, and its history row was removed.
+              </div>
+            )}
+
             <section>
               <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Available to install
               </h2>
+              {checkLatest.isPending && (
+                <p className="mb-2 text-xs text-muted-foreground">Checking the vendors for newer versions…</p>
+              )}
+              {unreachable.length > 0 && (
+                <p className="mb-2 text-xs text-muted-foreground">
+                  Could not reach {unreachable.join(", ")}; those kinds show the version this release
+                  knows.
+                </p>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
-                {(installables.data ?? []).map((installable) => (
-                  <InstallCard
-                    key={installable.kind}
-                    installable={installable}
-                    installed={entries.some(
-                      (job) => job.kindId === installable.kind && job.state === "succeeded",
-                    )}
-                    onInstall={() => install.mutate(installable.kind)}
-                    busy={install.isPending}
-                  />
-                ))}
+                {(installables.data ?? []).map((installable) => {
+                  const update = updateByKind.get(installable.kind);
+                  return (
+                    <InstallCard
+                      key={installable.kind}
+                      installable={installable}
+                      update={update}
+                      onInstall={() =>
+                        install.mutate({
+                          kind: installable.kind,
+                          version: update?.latest ?? installable.version,
+                        })
+                      }
+                      busy={install.isPending}
+                    />
+                  );
+                })}
                 {!(installables.data ?? []).length && (
                   <p className="text-sm text-muted-foreground">
                     The catalogue has nothing for this machine yet.
@@ -109,6 +183,11 @@ export function DownloadsScreen() {
               {install.error && (
                 <p role="alert" className="mt-2 text-xs text-destructive">
                   {String(install.error)}
+                </p>
+              )}
+              {updates.isError && (
+                <p role="alert" className="mt-2 text-xs text-destructive">
+                  Could not check the installed copies: {String(updates.error)}
                 </p>
               )}
             </section>
@@ -142,17 +221,31 @@ export function DownloadsScreen() {
                     <li key={job.id}>
                       <JobRow job={job}>
                         {(job.state === "failed" || job.state === "cancelled") && (
-                          <Button variant="outline" size="sm" onClick={() => retry.mutate(job.id)}>
-                            Retry
-                          </Button>
+                          <>
+                            <Button variant="outline" size="sm" onClick={() => retry.mutate(job.id)}>
+                              Retry
+                            </Button>
+                            <Button variant="ghost" size="sm" onClick={() => remove.mutate(job.id)}>
+                              Remove
+                            </Button>
+                          </>
                         )}
-                        <Button variant="ghost" size="sm" onClick={() => remove.mutate(job.id)}>
-                          Remove
-                        </Button>
+                        {job.state === "succeeded" && (
+                          <UninstallButton
+                            job={job}
+                            busy={uninstall.isPending}
+                            onConfirm={() => uninstall.mutate(job)}
+                          />
+                        )}
                       </JobRow>
                     </li>
                   ))}
                 </ul>
+                {uninstall.isError && (
+                  <p role="alert" className="mt-2 text-xs text-destructive">
+                    {String(uninstall.error)}
+                  </p>
+                )}
               </section>
             )}
 
@@ -175,34 +268,108 @@ export function DownloadsScreen() {
 
 function InstallCard({
   installable,
-  installed,
+  update,
   onInstall,
   busy,
 }: {
   installable: Installable;
-  installed: boolean;
+  update?: Update;
   onInstall: () => void;
   busy: boolean;
 }) {
+  // The catalogue card is driven by the engine's update check, never by the
+  // job list: a finished job row outlives the folder it installed, so trusting
+  // it would claim a runtime is installed after the folder was deleted outside
+  // Locafy. No update entry yet means the check has not answered.
+  const state = update?.state ?? "checking";
+  const outdated = state === "update";
+  const actable = state === "missing" || state === "update";
+  // The offered version is the newest one known: a vendor check can offer
+  // something newer than this Locafy release ships.
+  const offered = update?.latest ?? installable.version;
+  const title = update?.label ?? installable.label;
+  const badge =
+    state === "update"
+      ? "Update available"
+      : state === "ahead"
+        ? "Newer than this release"
+        : state === "current"
+          ? "Installed"
+          : state === "missing"
+            ? "Not installed"
+            : "Checking…";
+  const label = outdated
+    ? `Update to ${offered}`
+    : state === "missing"
+      ? `Install ${offered}`
+      : state === "checking"
+        ? "Checking…"
+        : "Installed";
   return (
     <Card>
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-sm">{installable.label}</CardTitle>
-          <Badge variant={installed ? "secondary" : "outline"}>
-            {installed ? "Installed" : "Not installed"}
-          </Badge>
+          <CardTitle className="text-sm">{title}</CardTitle>
+          <Badge variant={actable ? "outline" : "secondary"}>{badge}</Badge>
         </div>
       </CardHeader>
       <CardContent className="pt-0">
         <p className="mb-3 truncate font-mono text-[11px] text-muted-foreground" title={installable.spec.url}>
           {installable.spec.url}
         </p>
-        <Button size="sm" disabled={busy || installed} onClick={onInstall}>
-          {installed ? "Installed" : `Install ${installable.version}`}
+        <Button size="sm" disabled={busy || !actable} onClick={onInstall}>
+          {label}
         </Button>
+        {outdated && update ? (
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            {update.installed} is installed at{" "}
+            <span className="break-all font-mono">{update.targetDir}</span>. Updating adds{" "}
+            {offered} beside it; remove the older copy from the history below when it is no longer in
+            use.
+          </p>
+        ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+/* A succeeded job owns a folder on disk, so its action deletes that folder
+ * after naming it: dropping the row alone would leave the files behind with
+ * no way to remove them from the interface. */
+function UninstallButton({ job, busy, onConfirm }: { job: Job; busy: boolean; onConfirm: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => setOpen(true)}>
+        Uninstall
+      </Button>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Uninstall {job.label}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Locafy deletes this folder and every file in it:
+              <span className="mt-2 block break-all font-mono text-[11px]">{job.targetDir}</span>
+              An application pinned to this copy must switch to another one first — while one still
+              uses it, nothing is deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy}
+              onClick={(event) => {
+                event.preventDefault();
+                setOpen(false);
+                onConfirm();
+              }}
+            >
+              Delete folder
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
 

@@ -9,5 +9,7 @@ export {
 export type {
     Installable,
     Job,
-    Spec
+    LatestCheck,
+    Spec,
+    Update
 } from "./models.js";

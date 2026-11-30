@@ -23,10 +23,26 @@ export function Cancel(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * CheckLatest asks each vendor for its newest installable version. A vendor
+ * that cannot be reached is named in Failed and keeps its previous or
+ * catalogue version, so a failed check never breaks the view.
+ */
+export function CheckLatest(): $CancellablePromise<$models.LatestCheck> {
+    return $Call.ByID(1210723547);
+}
+
+/**
  * Install starts a kind's catalogue entry as a background job.
  */
 export function Install(kindID: string): $CancellablePromise<$models.Job> {
     return $Call.ByID(129223259, kindID);
+}
+
+/**
+ * InstallVersion installs the exact version the view named.
+ */
+export function InstallVersion(kindID: string, version: string): $CancellablePromise<$models.Job> {
+    return $Call.ByID(1775330933, kindID, version);
 }
 
 /**
@@ -45,7 +61,8 @@ export function List(): $CancellablePromise<$models.Job[] | null> {
 }
 
 /**
- * Remove takes a finished job out of the history.
+ * Remove takes a finished job out of the history, leaving any installed files
+ * where they are.
  */
 export function Remove(id: string): $CancellablePromise<void> {
     return $Call.ByID(783104880, id);
@@ -56,4 +73,23 @@ export function Remove(id: string): $CancellablePromise<void> {
  */
 export function Retry(id: string): $CancellablePromise<$models.Job> {
     return $Call.ByID(4096974506, id);
+}
+
+/**
+ * Uninstall deletes the folder a succeeded job installed and drops its history
+ * row, refusing while an application still pins a copy inside it. It returns
+ * the directory that was deleted so the view can report where the files went.
+ */
+export function Uninstall(id: string): $CancellablePromise<string> {
+    return $Call.ByID(3492157322, id);
+}
+
+/**
+ * Updates compares the managed copies on disk with the newest version each
+ * kind is offered, so the view can say which runtimes are outdated and offer
+ * the update. It is a local reading of records, folders and the last vendor
+ * check; it never waits on the network.
+ */
+export function Updates(): $CancellablePromise<$models.Update[] | null> {
+    return $Call.ByID(1887696078);
 }

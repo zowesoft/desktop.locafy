@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as DownloadsService from "../../bindings/locafy.dev/desktop/internal/downloads/service";
-import type { Installable, Job } from "../../bindings/locafy.dev/desktop/internal/downloads/models";
+import type { Installable, Job, Update } from "../../bindings/locafy.dev/desktop/internal/downloads/models";
 import { DownloadsScreen } from "./downloads";
 
 vi.mock("@wailsio/runtime", () => ({
@@ -17,10 +17,14 @@ vi.mock("@wailsio/runtime", () => ({
 vi.mock("../../bindings/locafy.dev/desktop/internal/downloads/service", () => ({
   List: vi.fn(),
   Installables: vi.fn(),
+  Updates: vi.fn(),
+  CheckLatest: vi.fn(),
+  InstallVersion: vi.fn(),
   Install: vi.fn(),
   Retry: vi.fn(),
   Cancel: vi.fn(),
   Remove: vi.fn(),
+  Uninstall: vi.fn(),
 }));
 
 const installable: Installable = {
@@ -51,6 +55,20 @@ const job = (overrides: Partial<Job> = {}): Job => ({
   ...overrides,
 });
 
+// The update check is what the catalogue card trusts; nothing installed is its
+// default in these tests.
+const update = (overrides: Partial<Update> = {}): Update => ({
+  kind: "node",
+  label: "Node.js 22.14.0",
+  latest: "22.14.0",
+  source: "catalogue",
+  installed: "",
+  jobId: "",
+  targetDir: "",
+  state: "missing",
+  ...overrides,
+});
+
 function renderWithQuery(ui: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
@@ -63,14 +81,24 @@ beforeEach(() => {
   vi.mocked(DownloadsService.List).mockResolvedValue([]);
   vi.mocked(DownloadsService.Installables).mockReset();
   vi.mocked(DownloadsService.Installables).mockResolvedValue([installable]);
-  vi.mocked(DownloadsService.Install).mockReset();
-  vi.mocked(DownloadsService.Install).mockResolvedValue(job());
+  vi.mocked(DownloadsService.InstallVersion).mockReset();
+  vi.mocked(DownloadsService.InstallVersion).mockResolvedValue(job());
+  vi.mocked(DownloadsService.CheckLatest).mockReset();
+  vi.mocked(DownloadsService.CheckLatest).mockResolvedValue({
+    checked: 5,
+    failed: [],
+    checkedAt: "2026-11-30T11:00:00Z",
+  });
   vi.mocked(DownloadsService.Retry).mockReset();
   vi.mocked(DownloadsService.Retry).mockResolvedValue(job());
   vi.mocked(DownloadsService.Cancel).mockReset();
   vi.mocked(DownloadsService.Cancel).mockResolvedValue(undefined);
   vi.mocked(DownloadsService.Remove).mockReset();
   vi.mocked(DownloadsService.Remove).mockResolvedValue(undefined);
+  vi.mocked(DownloadsService.Uninstall).mockReset();
+  vi.mocked(DownloadsService.Uninstall).mockResolvedValue(job().targetDir);
+  vi.mocked(DownloadsService.Updates).mockReset();
+  vi.mocked(DownloadsService.Updates).mockResolvedValue([update()]);
 });
 
 describe("DownloadsScreen", () => {
@@ -101,7 +129,7 @@ describe("DownloadsScreen", () => {
 
     await user.click(await screen.findByRole("button", { name: "Install 22.14.0" }));
     await waitFor(() => {
-      expect(DownloadsService.Install).toHaveBeenCalledWith("node");
+      expect(DownloadsService.InstallVersion).toHaveBeenCalledWith("node", "22.14.0");
     });
   });
 
@@ -124,6 +152,107 @@ describe("DownloadsScreen", () => {
     await waitFor(() => {
       expect(DownloadsService.Remove).toHaveBeenCalledWith("j2");
     });
+  });
+
+  it("offers the version a vendor check found, and installs that one", async () => {
+    const user = userEvent.setup();
+    vi.mocked(DownloadsService.Updates).mockResolvedValue([
+      update({
+        label: "Node.js 24.11.0",
+        latest: "24.11.0",
+        installed: "22.14.0",
+        jobId: "j3",
+        targetDir: job().targetDir,
+        state: "update",
+        source: "vendor",
+      }),
+    ]);
+
+    renderWithQuery(<DownloadsScreen />);
+
+    expect(await screen.findByText("Node.js 24.11.0")).toBeInTheDocument();
+    expect(await screen.findByText("Update available")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Update to 24.11.0" }));
+    await waitFor(() => {
+      expect(DownloadsService.InstallVersion).toHaveBeenCalledWith("node", "24.11.0");
+    });
+  });
+
+  it("says which vendors could not be reached", async () => {
+    vi.mocked(DownloadsService.CheckLatest).mockResolvedValue({
+      checked: 3,
+      failed: ["go", "python"],
+      checkedAt: "2026-11-30T11:00:00Z",
+    });
+
+    renderWithQuery(<DownloadsScreen />);
+
+    expect(await screen.findByText(/Could not reach go, python/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Install 22.14.0" })).toBeEnabled();
+  });
+
+  it("trusts the update check when a managed folder is gone", async () => {
+    // The history still holds the succeeded job, but the folder it installed
+    // was deleted outside Locafy: the card must offer the install again.
+    vi.mocked(DownloadsService.List).mockResolvedValue([job({ id: "j3" })]);
+    vi.mocked(DownloadsService.Updates).mockResolvedValue([update()]);
+
+    renderWithQuery(<DownloadsScreen />);
+
+    expect(await screen.findByText("Not installed")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Install 22.14.0" })).toBeEnabled();
+  });
+
+  it("treats a current copy from the update check as settled", async () => {
+    vi.mocked(DownloadsService.List).mockResolvedValue([]);
+    vi.mocked(DownloadsService.Updates).mockResolvedValue([
+      update({ installed: "22.14.0", jobId: "j3", targetDir: job().targetDir, state: "current" }),
+    ]);
+
+    renderWithQuery(<DownloadsScreen />);
+
+    expect((await screen.findAllByText("Installed")).length).toBeGreaterThan(0);
+    expect(await screen.findByRole("button", { name: "Installed" })).toBeDisabled();
+  });
+
+  it("detects an outdated managed copy and offers the update", async () => {
+    vi.mocked(DownloadsService.List).mockResolvedValue([job({ id: "j3" })]);
+    vi.mocked(DownloadsService.Updates).mockResolvedValue([
+      {
+        kind: "node",
+        label: "Node.js 22.14.0",
+        latest: "22.14.0",
+        source: "catalogue",
+        installed: "20.11.0",
+        jobId: "j3",
+        targetDir: job().targetDir,
+        state: "update",
+      },
+    ]);
+
+    renderWithQuery(<DownloadsScreen />);
+
+    expect(await screen.findByText("Update available")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Update to 22.14.0" })).toBeInTheDocument();
+    expect(screen.getByText(/Updating adds/)).toBeInTheDocument();
+    expect(screen.getByText("20.11.0", { exact: false })).toBeInTheDocument();
+  });
+
+  it("uninstalls a managed runtime and says where the files went", async () => {
+    const user = userEvent.setup();
+    vi.mocked(DownloadsService.List).mockResolvedValue([job({ id: "j3" })]);
+
+    renderWithQuery(<DownloadsScreen />);
+
+    await user.click(await screen.findByRole("button", { name: "Uninstall" }));
+    expect(await screen.findByText("Uninstall Node.js 22.14.0?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete folder" }));
+    await waitFor(() => {
+      expect(DownloadsService.Uninstall).toHaveBeenCalledWith("j3");
+    });
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("Deleted Node.js 22.14.0");
+    expect(banner).toHaveTextContent("runtimes\\node\\22.14.0");
   });
 
   it("shows an empty state when nothing is installed yet", async () => {
