@@ -3,10 +3,19 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"os"
 	"time"
 
 	sqlite "modernc.org/sqlite"
 )
+
+// traceEnabled reports whether write failures should be reported on stderr.
+// It exists for the concurrency tests; a normal run says nothing.
+var traceEnabled = os.Getenv("LOCAFY_TRACE_DB") != ""
+
+// TraceEnabled reports whether the lifecycle tracing is on.
+func TraceEnabled() bool { return traceEnabled }
 
 // execer is the part of a database handle a write needs, so the retry can be
 // exercised without a live database.
@@ -24,6 +33,9 @@ func ExecRetry(executor execer, query string, args ...any) (sql.Result, error) {
 		result, err := executor.Exec(query, args...)
 		if err == nil {
 			return result, nil
+		}
+		if traceEnabled {
+			fmt.Fprintf(os.Stderr, "[db] attempt %d failed: %v (busy=%v)\n", attempt, err, locked(err))
 		}
 		if attempt >= 9 || !locked(err) {
 			return nil, err

@@ -63,11 +63,16 @@ var staleRunMessage = "Locafy was closed while this service was running; start i
 
 // liveService is one supervised process and the output it has produced.
 type liveService struct {
-	done    chan struct{}
-	pid     int
-	lines   []string
-	exited  bool
-	stopped bool
+	done chan struct{}
+	// healthStop asks the health ticker to leave before the terminal state is
+	// written; healthStopped reports that it has. Without the handshake a tick
+	// already in flight could record a reading after the clear.
+	healthStop    chan struct{}
+	healthStopped chan struct{}
+	pid           int
+	lines         []string
+	exited        bool
+	stopped       bool
 	// prepared records that the project's database has been offered to the
 	// cluster once this process reached the port.
 	prepared bool
@@ -166,7 +171,11 @@ func (s *Supervisor) Start(id string) (Instance, error) {
 		return service, s.fail(id, fmt.Errorf("read output: %w", err))
 	}
 
-	live := &liveService{done: make(chan struct{})}
+	live := &liveService{
+		done:          make(chan struct{}),
+		healthStop:    make(chan struct{}),
+		healthStopped: make(chan struct{}),
+	}
 
 	s.mu.Lock()
 	if _, already := s.runs[id]; already {
@@ -265,8 +274,10 @@ func (s *Supervisor) appendLine(id string, live *liveService, line string) {
 // can get here, and the record may lag the process when a child holds the output
 // pipes open, so the first caller writes it and the second is a no-op.
 func (s *Supervisor) finish(id string, live *liveService, status, message string) bool {
+	tracef("finish %s status=%s", id, status)
 	s.mu.Lock()
 	if live.finalised {
+		tracef("finish %s already finalised", id)
 		s.mu.Unlock()
 		return false
 	}
@@ -276,6 +287,16 @@ func (s *Supervisor) finish(id string, live *liveService, status, message string
 	s.lastOutput[id] = output
 	delete(s.runs, id)
 	s.mu.Unlock()
+
+	// The health ticker is stopped and waited for before the terminal state is
+	// written, so a reading already in flight cannot land after the clear.
+	if live.healthStop != nil {
+		close(live.healthStop)
+		select {
+		case <-live.healthStopped:
+		case <-time.After(stopTimeout):
+		}
+	}
 
 	s.setStatus(id, status, message, nil)
 	s.emitState(id)
@@ -303,11 +324,13 @@ func (s *Supervisor) Stop(id string) error {
 		requestShutdown(service)
 	}
 
+	tracef("stop %s waiting (pid %d)", id, pid)
 	deadline := time.Now().Add(stopTimeout)
 	killed := false
 	for {
 		select {
 		case <-live.done:
+			tracef("stop %s returned via done", id)
 			return nil
 		case <-time.After(stopPoll):
 		}
@@ -315,6 +338,7 @@ func (s *Supervisor) Stop(id string) error {
 		// child still holding the pipes can delay it past the timeout. Ask the
 		// process itself rather than treating that lag as a failed stop.
 		if pid > 0 && !processAlive(pid) {
+			tracef("stop %s returned via process gone", id)
 			s.finish(id, live, StatusStopped, "")
 			return nil
 		}
@@ -395,9 +419,12 @@ func (s *Supervisor) Output(id string) []string {
 func (s *Supervisor) trackHealth(id string, live *liveService, service Instance) {
 	ticker := time.NewTicker(healthInterval)
 	defer ticker.Stop()
+	defer close(live.healthStopped)
 	for {
 		select {
 		case <-live.done:
+			return
+		case <-live.healthStop:
 			return
 		case <-ticker.C:
 			health := HealthHealthy
@@ -409,7 +436,7 @@ func (s *Supervisor) trackHealth(id string, live *liveService, service Instance)
 				live.prepared = true
 				s.prepareDatabase(id, service)
 			}
-			if !s.setHealth(id, health, detail) {
+			if !s.setHealth(id, live.pid, health, detail) {
 				return
 			}
 			if s.emit != nil {
@@ -731,28 +758,37 @@ func (s *Supervisor) setStatus(id string, status string, message string, pid *in
 			status, message, pid, id, StatusStarting, StatusRunning)
 		return
 	}
-	_, _ = db.ExecRetry(s.database, `UPDATE services SET status = ?, error = ?, pid = ? WHERE id = ?`,
-		status, message, pid, id)
+	// A state that begins or ends a run also resets the health reading, in the
+	// same statement: a separate clear would leave a window in which the record
+	// says stopped and still carries the last run's reading.
 	switch status {
 	case StatusRunning:
 		_, _ = db.ExecRetry(s.database, `UPDATE services
-			SET started_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+			SET status = ?, error = ?, pid = ?,
+				started_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
 				health = '', health_detail = '', health_checked_at = ''
-			WHERE id = ?`, id)
+			WHERE id = ?`, status, message, pid, id)
 	case StatusStopped, StatusError:
 		_, _ = db.ExecRetry(s.database, `UPDATE services
-			SET health = '', health_detail = '', health_checked_at = ''
-			WHERE id = ?`, id)
+			SET status = ?, error = ?, pid = ?,
+				health = '', health_detail = '', health_checked_at = ''
+			WHERE id = ?`, status, message, pid, id)
+	default:
+		_, _ = db.ExecRetry(s.database, `UPDATE services SET status = ?, error = ?, pid = ? WHERE id = ?`,
+			status, message, pid, id)
 	}
 }
 
-func (s *Supervisor) setHealth(id string, health string, detail string) bool {
+func (s *Supervisor) setHealth(id string, pid int, health string, detail string) bool {
 	if s.database == nil {
 		return false
 	}
+	// The reading belongs to the process that produced it: the row must still be
+	// running and still carry this run's pid, so neither a stale ticker from an
+	// earlier run nor a mention of a terminal state can keep a reading alive.
 	result, err := db.ExecRetry(s.database, `UPDATE services
 		SET health = ?, health_detail = ?, health_checked_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-		WHERE id = ? AND status = ?`, health, detail, id, StatusRunning)
+		WHERE id = ? AND status = ? AND pid = ?`, health, detail, id, StatusRunning, pid)
 	if err != nil {
 		return false
 	}
@@ -802,4 +838,13 @@ func lastLines(text string, count int) string {
 		lines = lines[len(lines)-count:]
 	}
 	return strings.Join(lines, " ")
+}
+
+// tracef reports a lifecycle step on stderr when LOCAFY_TRACE_DB is set. It
+// carries identifiers and states only, never a query or its arguments.
+func tracef(format string, args ...any) {
+	if !db.TraceEnabled() {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[svc] "+format+"\n", args...)
 }
