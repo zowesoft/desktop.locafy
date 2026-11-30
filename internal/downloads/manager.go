@@ -64,6 +64,13 @@ type Manager struct {
 	emit   func(string, any)
 	client *http.Client
 	live   map[string]context.CancelFunc
+
+	// latestMu guards the cached vendor offers: the newest installable each
+	// vendor reported, and when the last check finished. A failed check leaves
+	// the previous offers in place.
+	latestMu sync.Mutex
+	latest   map[string]vendorOffer
+	latestAt time.Time
 }
 
 // NewManager returns a downloads manager that unpacks into root. emit
@@ -85,6 +92,23 @@ func (m *Manager) Start(kindID string) (Job, error) {
 	if !ok {
 		return Job{}, ErrNoInstall
 	}
+	return m.start(installable)
+}
+
+// InstallVersion installs the exact version the interface named: a version a
+// vendor check found, or the catalogue's. Naming the version keeps the archive
+// in step with the button even if a later check finds something newer.
+func (m *Manager) InstallVersion(kindID string, version string) (Job, error) {
+	installable, ok := m.installableFor(kindID, version)
+	if !ok {
+		return Job{}, ErrNoInstall
+	}
+	return m.start(installable)
+}
+
+// start runs one installable as a background job, refusing a version whose
+// folder already exists.
+func (m *Manager) start(installable Installable) (Job, error) {
 	target := filepath.Join(m.root, installable.Spec.Kind, installable.Spec.Version)
 	if _, err := os.Stat(target); err == nil {
 		return Job{}, ErrInstalled

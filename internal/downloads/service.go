@@ -1,5 +1,7 @@
 package downloads
 
+import "context"
+
 // Service exposes the install jobs over the binding layer. The manager runs
 // the work; the service is the seam the application talks to.
 type Service struct {
@@ -21,6 +23,26 @@ func (s *Service) Installables() []Installable {
 // List reports every install job, newest first.
 func (s *Service) List() ([]Job, error) {
 	return s.manager.List()
+}
+
+// Updates compares the managed copies on disk with the newest version each
+// kind is offered, so the view can say which runtimes are outdated and offer
+// the update. It is a local reading of records, folders and the last vendor
+// check; it never waits on the network.
+func (s *Service) Updates() ([]Update, error) {
+	return s.manager.Updates()
+}
+
+// CheckLatest asks each vendor for its newest installable version. A vendor
+// that cannot be reached is named in Failed and keeps its previous or
+// catalogue version, so a failed check never breaks the view.
+func (s *Service) CheckLatest() (LatestCheck, error) {
+	return s.manager.CheckLatest(context.Background())
+}
+
+// InstallVersion installs the exact version the view named.
+func (s *Service) InstallVersion(kindID string, version string) (Job, error) {
+	return s.manager.InstallVersion(kindID, version)
 }
 
 // Install starts a kind's catalogue entry as a background job.

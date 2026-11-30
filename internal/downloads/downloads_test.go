@@ -3,6 +3,7 @@ package downloads
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -292,19 +293,6 @@ func TestRetryRunsAFailedJobAgainAsANewAttempt(t *testing.T) {
 	}
 }
 
-func TestRefusalsForJobsThatCannotChange(t *testing.T) {
-	manager, _ := openManager(t, nil)
-
-	if err := manager.Remove("nope"); err != ErrNotFound {
-		t.Errorf("remove unknown err = %v, want not found", err)
-	}
-	if _, err := manager.Retry("nope"); err != ErrNotFound {
-		t.Errorf("retry unknown err = %v, want not found", err)
-	}
-	if _, err := manager.Retry("nope-2"); err != ErrNotFound {
-		t.Errorf("retry unknown err = %v, want not found", err)
-	}
-}
 func TestCatalogueEntriesAreInstallable(t *testing.T) {
 	entries := Catalogue()
 	seen := map[string]bool{}
@@ -435,5 +423,241 @@ func TestUninstallRefusesWhileAnApplicationPinsTheCopy(t *testing.T) {
 	}
 	if _, err := manager.Get(job.ID); err != nil {
 		t.Errorf("the job row was dropped by a refused uninstall: %v", err)
+	}
+}
+
+func TestUpdatesDetectACatalogueVersionChange(t *testing.T) {
+	archive := zipArchive(t, map[string]string{"node-v22.14.0-win-x64/node.exe": "stub"})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(archive)
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	spec := Spec{Kind: "node", Version: "22.14.0", URL: server.URL + "/node.zip", Format: "zip", MustContain: "node.exe", Strip: 1}
+	withCatalogue(t, spec)
+	manager, root := openManager(t, handler)
+
+	// Nothing managed is installed yet.
+	updates, err := manager.Updates()
+	if err != nil {
+		t.Fatalf("check for updates: %v", err)
+	}
+	if len(updates) != 1 || updates[0].State != StateMissing || updates[0].Installed != "" {
+		t.Fatalf("updates before an install = %+v", updates)
+	}
+
+	job, err := manager.Start("node")
+	if err != nil {
+		t.Fatalf("start install: %v", err)
+	}
+	waitForState(t, manager, job.ID, StateSucceeded)
+
+	updates, err = manager.Updates()
+	if err != nil {
+		t.Fatalf("check for updates: %v", err)
+	}
+	if updates[0].State != StateCurrent || updates[0].Installed != "22.14.0" || updates[0].JobID != job.ID {
+		t.Errorf("updates after the install = %+v", updates[0])
+	}
+
+	// The catalogue moves on: the same install is now an update.
+	withCatalogue(t, Spec{Kind: "node", Version: "23.0.0", URL: server.URL + "/node-23.zip", Format: "zip", MustContain: "node.exe", Strip: 1})
+	updates, err = manager.Updates()
+	if err != nil {
+		t.Fatalf("check for updates: %v", err)
+	}
+	if updates[0].State != StateUpdate || updates[0].Latest != "23.0.0" || updates[0].Installed != "22.14.0" {
+		t.Errorf("updates after the catalogue bump = %+v", updates[0])
+	}
+
+	// A copy deleted outside Locafy no longer counts as installed.
+	if err := os.RemoveAll(filepath.Join(root, "node", "22.14.0")); err != nil {
+		t.Fatalf("delete the copy: %v", err)
+	}
+	updates, err = manager.Updates()
+	if err != nil {
+		t.Fatalf("check for updates: %v", err)
+	}
+	if updates[0].State != StateMissing {
+		t.Errorf("updates after the folder was deleted = %+v", updates[0])
+	}
+}
+
+func TestVendorParsersPickTheNewestInstallable(t *testing.T) {
+	node, err := parseNode([]nodeRelease{
+		{Version: "v24.9.0"},
+		{Version: "v24.11.0"},
+		{Version: "v25.0.0-nightly20260101"},
+	})
+	if err != nil {
+		t.Fatalf("parse node: %v", err)
+	}
+	if node.Version != "24.11.0" || node.Kind != "node" || !strings.Contains(node.Spec.URL, "v24.11.0") {
+		t.Errorf("node = %+v, want the newest plain release", node)
+	}
+
+	suite, err := parseGo([]goRelease{
+		{Version: "go1.24.5", Stable: false},
+		{Version: "go1.23.4", Stable: true},
+		{Version: "go1.24.1", Stable: true},
+	})
+	if err != nil {
+		t.Fatalf("parse go: %v", err)
+	}
+	if suite.Version != "1.24.1" {
+		t.Errorf("go = %+v, want the newest stable release", suite)
+	}
+
+	sdk, err := parseDotnet(dotnetIndex{Channels: []dotnetChannel{
+		{ChannelVersion: "9.0", LatestSdk: "9.0.101", SupportPhase: "active"},
+		{ChannelVersion: "10.0", LatestSdk: "10.0.100", SupportPhase: "preview"},
+		{ChannelVersion: "8.0", LatestSdk: "8.0.404", SupportPhase: "eol"},
+	}})
+	if err != nil {
+		t.Fatalf("parse dotnet: %v", err)
+	}
+	if sdk.Version != "9.0.101" {
+		t.Errorf("dotnet = %+v, want the supported SDK", sdk)
+	}
+
+	jdk, err := parseJava([]javaAsset{{ReleaseName: "jdk-21.0.6+8"}})
+	if err != nil {
+		t.Fatalf("parse java: %v", err)
+	}
+	if jdk.Version != "21.0.6" || !strings.Contains(jdk.Spec.URL, "jdk-21.0.6%2B8") {
+		t.Errorf("java = %+v, want the release name carried into the URL", jdk)
+	}
+
+	suffix, supported := pythonPlatformSuffix()
+	if !supported {
+		t.Skip("no python-build-standalone build for this machine")
+	}
+	name := "cpython-3.13.5+20250612-" + suffix + "-install_only.tar.gz"
+	cpython, err := parsePython(githubRelease{TagName: "20250612", Assets: []githubAsset{
+		// The newest release also carries alphas, which are never offered.
+		{Name: "cpython-3.16.0a2+20250612-" + suffix + "-install_only.tar.gz"},
+		{Name: name},
+		{Name: "cpython-3.12.9+20250612-other-platform-install_only.tar.gz"},
+	}})
+	if err != nil {
+		t.Fatalf("parse python: %v", err)
+	}
+	if cpython.Version != "3.13.5" || !strings.HasSuffix(cpython.Spec.URL, name) {
+		t.Errorf("python = %+v, want the matching asset", cpython)
+	}
+}
+
+func TestUpdatesPreferTheVendorVersion(t *testing.T) {
+	manager, _ := openManager(t, nil)
+	spec, ok := nodeSpec("24.11.0")
+	if !ok {
+		t.Skip("no Node.js archive for this machine")
+	}
+	manager.latest = map[string]vendorOffer{
+		"node": {
+			installable: Installable{Kind: "node", Label: "Node.js 24.11.0", Version: "24.11.0", Spec: spec},
+			checkedAt:   time.Now(),
+		},
+	}
+
+	updates, err := manager.Updates()
+	if err != nil {
+		t.Fatalf("updates: %v", err)
+	}
+	for _, update := range updates {
+		if update.Kind != "node" {
+			continue
+		}
+		if update.Latest != "24.11.0" || update.Source != "vendor" || update.Label != "Node.js 24.11.0" {
+			t.Errorf("node update = %+v, want the vendor offer", update)
+		}
+		if update.State != StateMissing {
+			t.Errorf("node state = %q, want missing", update.State)
+		}
+		return
+	}
+	t.Fatal("no node entry in the updates")
+}
+
+func TestInstallVersionInstallsTheNamedVendorVersion(t *testing.T) {
+	archive := zipArchive(t, map[string]string{"node-v24.11.0-win-x64/node.exe": "stub"})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(archive)
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	manager, root := openManager(t, handler)
+
+	spec := Spec{Kind: "node", Version: "24.11.0", URL: server.URL + "/node.zip", Format: "zip", MustContain: "node.exe", Strip: 1}
+	manager.latest = map[string]vendorOffer{
+		"node": {
+			installable: Installable{Kind: "node", Label: "Node.js 24.11.0", Version: "24.11.0", Spec: spec},
+			checkedAt:   time.Now(),
+		},
+	}
+
+	job, err := manager.InstallVersion("node", "24.11.0")
+	if err != nil {
+		t.Fatalf("install the vendor version: %v", err)
+	}
+	waitForState(t, manager, job.ID, StateSucceeded)
+	if _, err := os.Stat(filepath.Join(root, "node", "24.11.0", "node.exe")); err != nil {
+		t.Errorf("the newer version did not arrive where the vendor offer said: %v", err)
+	}
+
+	// A version nothing knows about is refused rather than guessed.
+	if _, err := manager.InstallVersion("node", "99.0.0"); err != ErrNoInstall {
+		t.Errorf("unknown version err = %v, want the no-install refusal", err)
+	}
+}
+
+func TestCheckLatestSurvivesUnreachableVendors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+
+	restore := vendorEndpoints
+	t.Cleanup(func() { vendorEndpoints = restore })
+	for kind := range vendorEndpoints {
+		vendorEndpoints[kind] = server.URL + "/" + kind
+	}
+
+	manager, _ := openManager(t, nil)
+	check, err := manager.CheckLatest(context.Background())
+	if err != nil {
+		t.Fatalf("a failed vendor check returned an error: %v", err)
+	}
+	if check.Checked != 0 || len(check.Failed) != len(vendorKinds) {
+		t.Errorf("check = %+v, want every kind reported failed", check)
+	}
+
+	// The screen still works: every entry falls back to its catalogue version.
+	updates, err := manager.Updates()
+	if err != nil {
+		t.Fatalf("updates after a failed check: %v", err)
+	}
+	if len(updates) != len(Catalogue()) {
+		t.Errorf("updates = %d entries, want the catalogue's", len(updates))
+	}
+	for _, update := range updates {
+		if update.Source != "catalogue" {
+			t.Errorf("%s took its version from %q after a failed check", update.Kind, update.Source)
+		}
+	}
+}
+
+func TestRefusalsForJobsThatCannotChange(t *testing.T) {
+	manager, _ := openManager(t, nil)
+
+	if err := manager.Remove("nope"); err != ErrNotFound {
+		t.Errorf("remove unknown err = %v, want not found", err)
+	}
+	if _, err := manager.Retry("nope"); err != ErrNotFound {
+		t.Errorf("retry unknown err = %v, want not found", err)
+	}
+	if _, err := manager.Retry("nope-2"); err != ErrNotFound {
+		t.Errorf("retry unknown err = %v, want not found", err)
 	}
 }

@@ -1,0 +1,126 @@
+package downloads
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"locafy.dev/desktop/internal/tools"
+)
+
+// The states an update check reports for one catalogue kind.
+const (
+	// StateCurrent means the newest managed copy is the catalogue's version.
+	StateCurrent = "current"
+	// StateUpdate means an older managed copy is installed and a newer
+	// version is in the catalogue, so the view can offer the update.
+	StateUpdate = "update"
+	// StateMissing means nothing managed is installed for the kind.
+	StateMissing = "missing"
+	// StateAhead means the installed copy is newer than this release of
+	// Locafy knows about; it is kept and no downgrade is offered.
+	StateAhead = "ahead"
+)
+
+// Update is one kind's managed-versus-catalogue comparison: what is installed,
+// what this release offers, and which of the two is newer. The view needs no
+// version parsing of its own, and a catalogue bump changes the state without a
+// migration.
+type Update struct {
+	Kind string `json:"kind"`
+	// Label and Latest describe the version on offer: the newest a vendor
+	// check found, or the catalogue's own when no check reached the vendor.
+	Label  string `json:"label"`
+	Latest string `json:"latest"`
+	// Source says where Latest came from: "vendor" or "catalogue".
+	Source string `json:"source"`
+	// Installed is the newest managed version on disk, empty when none is.
+	Installed string `json:"installed"`
+	// JobID and TargetDir name the installed copy, so the view can point at
+	// the folder an update would sit beside and the history row that can
+	// uninstall it.
+	JobID     string `json:"jobId"`
+	TargetDir string `json:"targetDir"`
+	State     string `json:"state"`
+}
+
+// Updates compares every kind's offered version with the newest managed copy
+// installed for it. The offer is the newest version a vendor check found; with
+// no check, or none that reached that vendor, it is the catalogue's. It reads
+// the machine each time, so a copy the user removed by hand stops counting as
+// installed.
+func (m *Manager) Updates() ([]Update, error) {
+	installed, err := m.installedCopies()
+	if err != nil {
+		return nil, err
+	}
+	vendor, _ := m.vendorOffers()
+
+	updates := []Update{}
+	for _, catalogueEntry := range Catalogue() {
+		installable := catalogueEntry
+		source := "catalogue"
+		if checked, ok := vendor[catalogueEntry.Kind]; ok {
+			installable = checked
+			source = "vendor"
+		}
+		update := Update{
+			Kind:   installable.Kind,
+			Label:  installable.Label,
+			Latest: installable.Version,
+			Source: source,
+			State:  StateMissing,
+		}
+		if copy, ok := installed[installable.Kind]; ok {
+			update.Installed = copy.Installed
+			update.JobID = copy.JobID
+			update.TargetDir = copy.TargetDir
+			switch newer := tools.CompareVersions(copy.Installed, installable.Version); {
+			case newer < 0:
+				update.State = StateUpdate
+			case newer > 0:
+				update.State = StateAhead
+			default:
+				update.State = StateCurrent
+			}
+		}
+		updates = append(updates, update)
+	}
+	return updates, nil
+}
+
+// installedCopies reads the newest succeeded install per kind that still
+// exists on disk. A job whose folder is gone no longer describes an installed
+// runtime, so it is skipped rather than reported as current.
+func (m *Manager) installedCopies() (map[string]Update, error) {
+	rows, err := m.db.Query(`SELECT id, kind_id, spec, target_dir FROM install_jobs WHERE state = ?`, StateSucceeded)
+	if err != nil {
+		return nil, fmt.Errorf("read the install jobs: %w", err)
+	}
+	defer rows.Close()
+
+	newest := map[string]Update{}
+	for rows.Next() {
+		var id, kindID, specJSON, target string
+		if err := rows.Scan(&id, &kindID, &specJSON, &target); err != nil {
+			return nil, fmt.Errorf("read an install job: %w", err)
+		}
+		var spec Spec
+		if err := json.Unmarshal([]byte(specJSON), &spec); err != nil || spec.Version == "" {
+			continue
+		}
+		if info, err := os.Stat(target); err != nil || !info.IsDir() {
+			continue
+		}
+		current, seen := newest[kindID]
+		if !seen || tools.CompareVersions(spec.Version, current.Installed) > 0 {
+			newest[kindID] = Update{
+				Kind:      kindID,
+				Installed: spec.Version,
+				JobID:     id,
+				TargetDir: target,
+			}
+		}
+	}
+	return newest, rows.Err()
+}
