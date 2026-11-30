@@ -288,6 +288,9 @@ function InstallCard({
   // something newer than this Locafy release ships.
   const offered = update?.latest ?? installable.version;
   const title = update?.label ?? installable.label;
+  // The offered version's archive, not the catalogue's: they differ as soon as
+  // a vendor check finds something newer.
+  const archive = update?.url || installable.spec.url;
   const badge =
     state === "update"
       ? "Update available"
@@ -314,8 +317,8 @@ function InstallCard({
         </div>
       </CardHeader>
       <CardContent className="pt-0">
-        <p className="mb-3 truncate font-mono text-[11px] text-muted-foreground" title={installable.spec.url}>
-          {installable.spec.url}
+        <p className="mb-3 truncate font-mono text-[11px] text-muted-foreground" title={archive}>
+          {archive}
         </p>
         <Button size="sm" disabled={busy || !actable} onClick={onInstall}>
           {label}

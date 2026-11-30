@@ -100,6 +100,12 @@ export interface Update {
     "source": string;
 
     /**
+     * URL is the archive the offered version installs from, so the card can
+     * name the file a click will fetch.
+     */
+    "url": string;
+
+    /**
      * Installed is the newest managed version on disk, empty when none is.
      */
     "installed": string;

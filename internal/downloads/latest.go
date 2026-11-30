@@ -54,9 +54,21 @@ type vendorOffer struct {
 	checkedAt   time.Time
 }
 
-// nodeRelease is one entry of nodejs.org/dist/index.json.
+// nodeRelease is one entry of nodejs.org/dist/index.json. lts is the release
+// name for an LTS line and false for a Current release, so it is decoded as
+// whichever JSON value arrives.
 type nodeRelease struct {
 	Version string `json:"version"`
+	LTS     any    `json:"lts"`
+}
+
+// ltsName reports the LTS line a release belongs to, empty for Current.
+func (r nodeRelease) ltsName() string {
+	name, ok := r.LTS.(string)
+	if !ok {
+		return ""
+	}
+	return name
 }
 
 // goRelease is one entry of go.dev/dl/?mode=json.
@@ -225,11 +237,29 @@ func javaQuery() string {
 	return "architecture=" + architecture + "&image_type=jdk&os=" + osName + "&vendor=eclipse"
 }
 
-// parseNode picks the newest plain release from nodejs.org's index, which is
-// ordered newest first and also lists nightlies (a version with a dash).
+// parseNode picks the newest LTS release from nodejs.org's index. The Current
+// line is newer but often newer than the runtimes local projects support, so
+// it is only used when the index carries no LTS release at all. Nightlies (a
+// version with a dash) are never offered.
 func parseNode(releases []nodeRelease) (Installable, error) {
+	best := newestNode(releases, true)
+	if best.Version == "" {
+		best = newestNode(releases, false)
+	}
+	if best.Version == "" {
+		return Installable{}, fmt.Errorf("nodejs.org listed no installable release")
+	}
+	return best, nil
+}
+
+// newestNode returns the newest release, optionally restricted to the LTS
+// lines, that has an archive for this machine.
+func newestNode(releases []nodeRelease, ltsOnly bool) Installable {
 	best := Installable{}
 	for _, release := range releases {
+		if ltsOnly && release.ltsName() == "" {
+			continue
+		}
 		version := strings.TrimPrefix(strings.TrimSpace(release.Version), "v")
 		if version == "" || strings.Contains(version, "-") {
 			continue
@@ -242,10 +272,7 @@ func parseNode(releases []nodeRelease) (Installable, error) {
 			best = Installable{Kind: "node", Label: "Node.js " + version, Version: version, Spec: spec}
 		}
 	}
-	if best.Version == "" {
-		return Installable{}, fmt.Errorf("nodejs.org listed no installable release")
-	}
-	return best, nil
+	return best
 }
 
 // parseGo picks the newest stable toolchain; go.dev also lists betas and RCs,

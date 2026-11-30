@@ -62,6 +62,7 @@ const update = (overrides: Partial<Update> = {}): Update => ({
   label: "Node.js 22.14.0",
   latest: "22.14.0",
   source: "catalogue",
+  url: "https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip",
   installed: "",
   jobId: "",
   targetDir: "",
@@ -160,6 +161,7 @@ describe("DownloadsScreen", () => {
       update({
         label: "Node.js 24.11.0",
         latest: "24.11.0",
+        url: "https://nodejs.org/dist/v24.11.0/node-v24.11.0-win-x64.zip",
         installed: "22.14.0",
         jobId: "j3",
         targetDir: job().targetDir,
@@ -172,6 +174,9 @@ describe("DownloadsScreen", () => {
 
     expect(await screen.findByText("Node.js 24.11.0")).toBeInTheDocument();
     expect(await screen.findByText("Update available")).toBeInTheDocument();
+    // The card names the archive the offered version comes from, not the
+    // catalogue's.
+    expect(screen.getByText(/v24\.11\.0\/node-v24\.11\.0-win-x64\.zip/)).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Update to 24.11.0" }));
     await waitFor(() => {
       expect(DownloadsService.InstallVersion).toHaveBeenCalledWith("node", "24.11.0");
@@ -223,6 +228,7 @@ describe("DownloadsScreen", () => {
         label: "Node.js 22.14.0",
         latest: "22.14.0",
         source: "catalogue",
+        url: "https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip",
         installed: "20.11.0",
         jobId: "j3",
         targetDir: job().targetDir,

@@ -486,15 +486,24 @@ func TestUpdatesDetectACatalogueVersionChange(t *testing.T) {
 
 func TestVendorParsersPickTheNewestInstallable(t *testing.T) {
 	node, err := parseNode([]nodeRelease{
-		{Version: "v24.9.0"},
-		{Version: "v24.11.0"},
-		{Version: "v25.0.0-nightly20260101"},
+		// A Current release is newer than every LTS, and is not offered.
+		{Version: "v26.13.1", LTS: false},
+		{Version: "v24.9.0", LTS: "Krypton"},
+		{Version: "v24.11.0", LTS: "Krypton"},
+		{Version: "v25.0.0-nightly20260101", LTS: false},
 	})
 	if err != nil {
 		t.Fatalf("parse node: %v", err)
 	}
 	if node.Version != "24.11.0" || node.Kind != "node" || !strings.Contains(node.Spec.URL, "v24.11.0") {
-		t.Errorf("node = %+v, want the newest plain release", node)
+		t.Errorf("node = %+v, want the newest LTS release", node)
+	}
+
+	// An index with no LTS entry falls back to the newest plain release rather
+	// than offering nothing.
+	fallback, err := parseNode([]nodeRelease{{Version: "v26.13.1", LTS: false}})
+	if err != nil || fallback.Version != "26.13.1" {
+		t.Errorf("node without an LTS line = %+v (%v), want the fallback", fallback, err)
 	}
 
 	suite, err := parseGo([]goRelease{

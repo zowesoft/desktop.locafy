@@ -34,6 +34,9 @@ type Update struct {
 	Latest string `json:"latest"`
 	// Source says where Latest came from: "vendor" or "catalogue".
 	Source string `json:"source"`
+	// URL is the archive the offered version installs from, so the card can
+	// name the file a click will fetch.
+	URL string `json:"url"`
 	// Installed is the newest managed version on disk, empty when none is.
 	Installed string `json:"installed"`
 	// JobID and TargetDir name the installed copy, so the view can point at
@@ -69,6 +72,7 @@ func (m *Manager) Updates() ([]Update, error) {
 			Label:  installable.Label,
 			Latest: installable.Version,
 			Source: source,
+			URL:    installable.Spec.URL,
 			State:  StateMissing,
 		}
 		if copy, ok := installed[installable.Kind]; ok {
