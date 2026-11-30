@@ -3,7 +3,7 @@
 
 /**
  * Service exposes a project's environment variables to the interface. The
- * storage and precedence rules live in environment.go.
+ * storage and precedence rules live in environment.go and dotenv.go.
  * @module
  */
 
@@ -16,14 +16,15 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
- * List returns every variable of a project, project-wide ones first.
+ * List returns every stored variable of a project, project-wide ones first.
  */
 export function List(projectID: string): $CancellablePromise<$models.Variable[] | null> {
     return $Call.ByID(3507712236, projectID);
 }
 
 /**
- * Preview resolves the variables one application would be started with.
+ * Preview resolves what one application would be started with: its .env files,
+ * then the project's stored variables, then its own stored overrides.
  */
 export function Preview(projectID: string, applicationID: string): $CancellablePromise<$models.Preview[] | null> {
     return $Call.ByID(1078357344, projectID, applicationID);

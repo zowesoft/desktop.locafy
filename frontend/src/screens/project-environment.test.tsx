@@ -112,8 +112,8 @@ describe("ProjectEnvironmentTab", () => {
   it("shows an application's effective values and what it overrides", async () => {
     const user = userEvent.setup();
     vi.mocked(EnvironmentService.Preview).mockResolvedValue([
-      { key: "DB_HOST", value: "db.internal", scope: "application", overridden: "project" },
-      { key: "APP_ENV", value: "local", scope: "project", overridden: "" },
+      { key: "DB_HOST", value: "db.internal", scope: "application", source: "stored", overridden: "project" },
+      { key: "APP_ENV", value: "local", scope: "project", source: "stored", overridden: "" },
     ]);
     renderTab();
 
@@ -121,5 +121,22 @@ describe("ProjectEnvironmentTab", () => {
 
     expect(await screen.findByText("What api sees")).toBeInTheDocument();
     expect(await screen.findByText("overrides project")).toBeInTheDocument();
+  });
+
+  it("shows an application's .env values as read-only rows", async () => {
+    const user = userEvent.setup();
+    vi.mocked(EnvironmentService.Preview).mockResolvedValue([
+      { key: "API_URL", value: "http://localhost:3000", scope: "file", source: "file", overridden: "" },
+      { key: "APP_ENV", value: "local", scope: "application", source: "stored", overridden: "" },
+    ]);
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "application" }));
+
+    expect(await screen.findByText("from .env")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("API_URL")).toBeInTheDocument();
+    // Only the stored row can be edited or removed; the file's value cannot.
+    expect(screen.getAllByTitle("Delete variable")).toHaveLength(1);
+    expect(screen.getAllByTitle("Edit variable")).toHaveLength(1);
   });
 });

@@ -182,7 +182,7 @@ func TestResolveMarksTheProjectEntryAnApplicationOverrides(t *testing.T) {
 		{Key: "DB_HOST", Value: "db.internal", ApplicationID: "a1", Scope: ScopeApplication},
 	}
 
-	resolved := Resolve(variables, "a1")
+	resolved := Resolve(variables, nil, "a1")
 	if len(resolved) != 1 {
 		t.Fatalf("resolved = %+v, want one row", resolved)
 	}

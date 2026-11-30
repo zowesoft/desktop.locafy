@@ -88,6 +88,16 @@ export function ProjectDomainsTab() {
 
 type EnvScope = "project" | "application";
 
+/** One row of the table: a stored value, or one read from an application's
+ * .env files, which is shown but never edited here. */
+interface Row {
+  id: string;
+  key: string;
+  value: string;
+  scope: string;
+  readOnly: boolean;
+}
+
 const environmentKey = (projectID: string) => ["environment", projectID] as const;
 const envApplicationsKey = (projectID: string) => ["applications", projectID] as const;
 
@@ -123,17 +133,35 @@ export function ProjectEnvironmentTab() {
   const applicationID = chosenApplication || applications.data?.[0]?.ID || "";
   const application = (applications.data ?? []).find((entry) => entry.ID === applicationID);
 
-  const rows = (variables.data ?? []).filter((variable) =>
-    scope === "project"
-      ? variable.scope === "project"
-      : variable.scope === "application" && variable.applicationID === applicationID,
-  );
-
   const preview = useQuery({
     queryKey: ["environment-preview", project.ID, applicationID],
     queryFn: () => EnvironmentService.Preview(project.ID, applicationID),
     enabled: scope === "application" && applicationID !== "",
   });
+
+  // Project scope shows what the operator stored. Application scope shows the
+  // application's own rows plus what its .env files provide, the latter
+  // read-only because the file, not Locafy, owns those values.
+  const rows: Row[] =
+    scope === "project"
+      ? (variables.data ?? [])
+          .filter((variable) => variable.scope === "project")
+          .map((variable) => ({
+            id: variable.id,
+            key: variable.key,
+            value: variable.value,
+            scope: variable.scope,
+            readOnly: false,
+          }))
+      : (preview.data ?? [])
+          .filter((entry) => entry.scope !== "project")
+          .map((entry) => ({
+            id: `${entry.source}:${entry.key}`,
+            key: entry.key,
+            value: entry.value,
+            scope: entry.scope,
+            readOnly: entry.source === "file",
+          }));
 
   const save = useMutation({
     mutationFn: (input: { id?: string; key: string; value: string }) =>
@@ -165,7 +193,7 @@ export function ProjectEnvironmentTab() {
     scope === "project"
       ? "Every application of this project receives these values."
       : application
-        ? `Only ${application.Name} receives these values; they override the project's.`
+        ? `Only ${application.Name} receives these values; they override the project's. Its .env files are shown read-only and sit below anything stored here.`
         : "Add an application to give it its own values.";
 
   return (
@@ -251,29 +279,45 @@ export function ProjectEnvironmentTab() {
                         : "text-muted-foreground",
                     )}
                   >
-                    {variable.scope === "application" ? "Application" : "Project"}
+                    {variable.scope === "application"
+                      ? "Application"
+                      : variable.scope === "file"
+                        ? "from .env"
+                        : "Project"}
                   </Badge>
                 </td>
                 <td className="px-4 py-2.5">
                   <div className="flex justify-end gap-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2"
-                      title="Edit variable"
-                      onClick={() => setDraft({ id: variable.id, key: variable.key, value: variable.value })}
-                    >
-                      <Pencil className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2 text-destructive hover:text-destructive"
-                      title="Delete variable"
-                      onClick={() => setRemoving(variable)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
+                    {!variable.readOnly && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2"
+                          title="Edit variable"
+                          onClick={() => setDraft({ id: variable.id, key: variable.key, value: variable.value })}
+                        >
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-destructive hover:text-destructive"
+                          title="Delete variable"
+                          onClick={() =>
+                            setRemoving({
+                              ...emptyVariable,
+                              id: variable.id,
+                              projectID: project.ID,
+                              key: variable.key,
+                              value: variable.value,
+                            })
+                          }
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -282,7 +326,7 @@ export function ProjectEnvironmentTab() {
         </table>
         {rows.length === 0 && (
           <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-            {variables.isLoading
+            {variables.isLoading || (scope === "application" && preview.isLoading)
               ? "Reading variables…"
               : scope === "project"
                 ? "No project variables yet. Add one, or add one to a single application."

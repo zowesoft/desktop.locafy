@@ -30,9 +30,11 @@ way. Deleting a project or an application cascades to its rows.
 earlier value of the same name:
 
 1. the machine's environment (`os.Environ()`), inherited as it is today;
-2. the project's variables;
-3. the application's variables;
-4. Locafy's own values — the assigned runtime's directory ahead of `PATH` and
+2. the project root's `.env`, then its `.env.local`;
+3. the application directory's `.env`, then its `.env.local`;
+4. the project's stored variables;
+5. the application's stored variables;
+6. Locafy's own values — the assigned runtime's directory ahead of `PATH` and
    the local certificate variables (ADR-0018, ADR-0023).
 
 A replaced entry keeps its position in the block, so a variable that participates
@@ -40,12 +42,29 @@ in `PATH`-like ordering keeps a stable place across starts. Application
 variables only reach the application that owns them; every other application
 of the project starts with the project scope alone.
 
+**Files are read at start, never imported.** A project that already carries a
+`.env` keeps working without anyone copying it into the panel: each start reads
+the project root's and the application directory's `.env` and `.env.local` and
+adds them as a layer. The parser reads the `KEY=VALUE` subset only — an optional
+`export`, `#` comments, surrounding quotes removed, nothing expanded — and skips
+a line it cannot read rather than failing the start. A missing file is normal.
+Reading rather than importing keeps the file the single source of truth, avoids
+duplicating secrets into SQLite, and means deleting a key from the file removes
+it from the next process instead of leaving a copy behind.
+
+**Stored values beat the file.** A name the operator set in Locafy wins over the
+same name in a file, so a forgotten `.env` cannot silently defeat the panel. The
+interface shows the file's entries read-only, tagged `from .env`, and never
+writes to the file.
+
 **Locafy never writes the project's files.** Values live in the control-plane
 database and are injected into the process it starts. The project's source
 `.env` files are untouched, and a framework's own `.env` reading is not
 intercepted, so a project that prefers its file keeps working; Locafy's values
 are simply what the process receives, which a `.env` loader in the application
-may still override in its own view.
+may still override in its own view — a framework that replaces its environment
+from the file wins regardless of this order, and the panel says so rather than
+promising precedence it cannot enforce.
 
 **Names are validated, values are not interpreted.** A name must match
 `[A-Za-z_][A-Za-z0-9_]*` and be at most 128 characters; a value may not contain a
@@ -80,9 +99,10 @@ local database, and API keys belong in the application's own secret store.
 1. **Secret storage.** Which credential store per platform — Windows Credential
    Manager, macOS Keychain, libsecret — and does a missing store degrade to a
    plain value with a warning, or refuse the save?
-2. **`.env` import and export.** The tab deliberately ships without them. Is a
-   one-way import (read the project's `.env` into rows, never write back) wanted,
-   and does an imported value win over the file at start or lose to it?
+2. **`.env` import and export.** Reading the files at start is delivered above.
+   A one-way import (copy the file's entries into stored rows so they can be
+   edited, never write back) and an export remain open; an imported row would
+   win over the file, per the precedence above.
 3. **Service-scope variables.** Services are machine-level (ADR-0008). Should a
    project ever inject variables into an engine it shares with other projects?
    This record assumes no.

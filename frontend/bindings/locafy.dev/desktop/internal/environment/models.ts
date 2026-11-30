@@ -3,19 +3,24 @@
 
 /**
  * Preview is what a process of the application would actually see for each
- * variable, after application overrides are applied.
+ * variable, after the file layer and the stored values are applied.
  */
 export interface Preview {
     "key": string;
     "value": string;
 
     /**
-     * Scope of the entry that won: project or application.
+     * Scope of the entry that won: project, application, or file.
      */
     "scope": string;
 
     /**
-     * Scope of a project entry the application overrides, empty otherwise.
+     * Source says where the winning entry came from: stored or file.
+     */
+    "source": string;
+
+    /**
+     * Scope of an earlier entry this one overrides, empty otherwise.
      */
     "overridden": string;
 }

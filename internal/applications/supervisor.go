@@ -190,9 +190,16 @@ func (s *Supervisor) Start(id string) (Application, error) {
 		runtimeDir = filepath.Dir(copy.Path)
 	}
 
-	// The project's variables and then the application's own overrides win over
-	// the machine environment; the assigned runtime's directory still goes
-	// ahead of whatever PATH they set, and the certificate is added last.
+	// A project's own .env files sit between the machine environment and the
+	// stored variables: the file keeps an untouched project working, a value
+	// set in Locafy still wins over one someone left behind, the assigned
+	// runtime's directory goes ahead of whatever PATH they set, and the
+	// certificate is added last.
+	fileVariables, err := environment.FromFiles(directory, project.RootPath)
+	if err != nil {
+		return app, s.fail(app.ID, fmt.Errorf("read the project's .env files: %w", err))
+	}
+	env = environment.ApplyFile(env, fileVariables)
 	env, err = environment.Inject(s.database, project.ID, app.ID, env)
 	if err != nil {
 		return app, s.fail(app.ID, fmt.Errorf("read the project's environment variables: %w", err))
