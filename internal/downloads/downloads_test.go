@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,5 +302,50 @@ func TestRefusalsForJobsThatCannotChange(t *testing.T) {
 	}
 	if _, err := manager.Retry("nope-2"); err != ErrNotFound {
 		t.Errorf("retry unknown err = %v, want not found", err)
+	}
+}
+func TestCatalogueEntriesAreInstallable(t *testing.T) {
+	entries := Catalogue()
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Kind == "" || entry.Version == "" || entry.Label == "" {
+			t.Errorf("entry %+v is missing its kind, version or label", entry)
+		}
+		if seen[entry.Kind] {
+			t.Errorf("kind %q appears twice", entry.Kind)
+		}
+		seen[entry.Kind] = true
+		if entry.Spec.Kind != entry.Kind || entry.Spec.Version != entry.Version {
+			t.Errorf("entry %q disagrees with its spec", entry.Kind)
+		}
+		if !strings.HasPrefix(entry.Spec.URL, "https://") {
+			t.Errorf("%s does not download over https: %s", entry.Kind, entry.Spec.URL)
+		}
+		if entry.Spec.Format != "zip" && entry.Spec.Format != "targz" {
+			t.Errorf("%s has an unknown archive format %q", entry.Kind, entry.Spec.Format)
+		}
+		if entry.Spec.MustContain == "" {
+			t.Errorf("%s does not say what proves the unpack", entry.Kind)
+		}
+		if found, ok := Find(entry.Kind); !ok || found.Version != entry.Version {
+			t.Errorf("Find cannot name %q", entry.Kind)
+		}
+	}
+
+	// Every kind the Runtimes screen offers should be installable, except
+	// where the vendor publishes no archive for this machine.
+	required := []string{"node", "python", "go", "java", "dotnet"}
+	if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
+		// python-build-standalone publishes no Windows arm64 build.
+		required = []string{"node", "go", "java", "dotnet"}
+	}
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		// php.net publishes a Windows x64 build only.
+		required = append(required, "php")
+	}
+	for _, kind := range required {
+		if !seen[kind] {
+			t.Errorf("no installable for %s on %s/%s", kind, runtime.GOOS, runtime.GOARCH)
+		}
 	}
 }

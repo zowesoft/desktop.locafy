@@ -295,7 +295,12 @@ func managedLocations(name string) []string {
 		return nil
 	}
 	if hostOS == "windows" {
-		return []string{locate(root, name, "*", name+".exe")}
+		// Go, Java and other archives keep the executable one folder down,
+		// so both shapes are searched the way the Unix globs already do.
+		return []string{
+			locate(root, name, "*", name+".exe"),
+			locate(root, name, "*", "bin", name+".exe"),
+		}
 	}
 	return []string{
 		locate(root, name, "*", name),

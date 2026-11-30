@@ -7,6 +7,7 @@ package downloads
 
 import (
 	"runtime"
+	"strings"
 )
 
 // Spec describes one installable archive: where it comes from, how it is
@@ -25,9 +26,9 @@ type Spec struct {
 	Strip int `json:"strip"`
 }
 
-// Installable is one entry of the shipped catalogue: a runtime Locafy can
-// install for its kind and this machine's platform. Adding a runtime or a
-// version is a data change, not code.
+// Installable is one runtime Locafy can install for its kind and this
+// machine's platform. Adding a runtime or a version is a data change, not
+// code.
 type Installable struct {
 	Kind    string `json:"kind"`
 	Label   string `json:"label"`
@@ -35,9 +36,23 @@ type Installable struct {
 	Spec    Spec   `json:"spec"`
 }
 
-// nodejs builds the catalogue entries for one Node.js release, whose
-// archives wrap everything in a single root folder.
-func nodejs(version string) []Installable {
+// platform names this machine the way the spec maps are keyed.
+func platform() string {
+	return runtime.GOOS + "/" + runtime.GOARCH
+}
+
+// entry wraps a spec into the installable the manager installs, or nothing
+// when this machine has no archive for the kind.
+func entry(kind string, label string, version string, spec Spec, ok bool) []Installable {
+	if !ok {
+		return nil
+	}
+	return []Installable{{Kind: kind, Label: label, Version: version, Spec: spec}}
+}
+
+// nodeSpec renders the archive for one Node.js release, whose archives wrap
+// everything in a single root folder.
+func nodeSpec(version string) (Spec, bool) {
 	base := "https://nodejs.org/dist/v" + version + "/node-v" + version
 	specs := map[string]Spec{
 		"windows/amd64": {
@@ -66,27 +81,277 @@ func nodejs(version string) []Installable {
 			MustContain: "bin/node", Strip: 1,
 		},
 	}
-	spec, ok := specs[runtime.GOOS+"/"+runtime.GOARCH]
-	if !ok {
-		return nil
+	spec, ok := specs[platform()]
+	return spec, ok
+}
+
+// javaVersion reads the version out of a Temurin release name
+// ("jdk-21.0.5+11" becomes "21.0.5").
+func javaVersion(releaseName string) string {
+	name := strings.TrimPrefix(strings.TrimSpace(releaseName), "jdk-")
+	if index := strings.IndexAny(name, "+-"); index >= 0 {
+		name = name[:index]
 	}
-	return []Installable{{
-		Kind:    "node",
-		Label:   "Node.js " + version,
-		Version: version,
-		Spec:    spec,
-	}}
+	return name
 }
 
-// Catalogue lists everything this machine can install, newest version first
-// per kind. It is the seam tests replace with a controlled entry instead of
-// reaching for the network.
+// javaSpec renders the archive for one Eclipse Temurin release, the build of
+// OpenJDK that publishes portable archives for every supported platform. The
+// archive's root folder carries the vendor's version-plus-build name, so the
+// wrapping folder is stripped. The release tag in the URL is escaped
+// (jdk-21.0.5%2B11) because the build number joins it with a plus.
+func javaSpec(releaseName string) (Spec, bool) {
+	version := javaVersion(releaseName)
+	if version == "" {
+		return Spec{}, false
+	}
+	tag := strings.ReplaceAll(releaseName, "+", "%2B")
+	assets := strings.ReplaceAll(strings.TrimPrefix(releaseName, "jdk-"), "+", "_")
+	base := "https://github.com/adoptium/temurin21-binaries/releases/download/" +
+		tag + "/OpenJDK21U-jdk_"
+	specs := map[string]Spec{
+		"windows/amd64": {
+			Kind: "java", Version: version,
+			URL: base + "x64_windows_hotspot_" + assets + ".zip", Format: "zip",
+			MustContain: "bin/java.exe", Strip: 1,
+		},
+		"windows/arm64": {
+			Kind: "java", Version: version,
+			URL: base + "aarch64_windows_hotspot_" + assets + ".zip", Format: "zip",
+			MustContain: "bin/java.exe", Strip: 1,
+		},
+		"darwin/arm64": {
+			Kind: "java", Version: version,
+			URL: base + "aarch64_mac_hotspot_" + assets + ".tar.gz", Format: "targz",
+			MustContain: "bin/java", Strip: 1,
+		},
+		"darwin/amd64": {
+			Kind: "java", Version: version,
+			URL: base + "x64_mac_hotspot_" + assets + ".tar.gz", Format: "targz",
+			MustContain: "bin/java", Strip: 1,
+		},
+		"linux/amd64": {
+			Kind: "java", Version: version,
+			URL: base + "x64_linux_hotspot_" + assets + ".tar.gz", Format: "targz",
+			MustContain: "bin/java", Strip: 1,
+		},
+		"linux/arm64": {
+			Kind: "java", Version: version,
+			URL: base + "aarch64_linux_hotspot_" + assets + ".tar.gz", Format: "targz",
+			MustContain: "bin/java", Strip: 1,
+		},
+	}
+	spec, ok := specs[platform()]
+	return spec, ok
+}
+
+// pythonRelease is the python-build-standalone release the catalogue pins. A
+// vendor check replaces both the version and this tag from the live release.
+const pythonRelease = "20241206"
+
+// pythonPlatformSuffix is the python-build-standalone asset naming for this
+// machine. Windows arm64 has no published build.
+func pythonPlatformSuffix() (string, bool) {
+	suffixes := map[string]string{
+		"windows/amd64": "x86_64-pc-windows-msvc",
+		"darwin/arm64":  "aarch64-apple-darwin",
+		"darwin/amd64":  "x86_64-apple-darwin",
+		"linux/amd64":   "x86_64-unknown-linux-gnu",
+		"linux/arm64":   "aarch64-unknown-linux-gnu",
+	}
+	suffix, ok := suffixes[platform()]
+	return suffix, ok
+}
+
+// pythonSpec renders the archive for one CPython release of
+// python-build-standalone: a self-contained interpreter with pip that needs no
+// system Python, no elevation and no installer. The release tag is part of the
+// asset name, so the interpreter version and its build move together.
+func pythonSpec(version string, release string) (Spec, bool) {
+	suffix, ok := pythonPlatformSuffix()
+	if !ok {
+		return Spec{}, false
+	}
+	base := "https://github.com/astral-sh/python-build-standalone/releases/download/" +
+		release + "/cpython-" + version + "+" + release
+	mustContain := "bin/python3"
+	if runtime.GOOS == "windows" {
+		mustContain = "python.exe"
+	}
+	return Spec{
+		Kind: "python", Version: version,
+		URL:         base + "-" + suffix + "-install_only.tar.gz",
+		Format:      "targz",
+		MustContain: mustContain,
+		Strip:       1,
+	}, true
+}
+
+// goSpec renders the toolchain archives for one Go release. They wrap
+// everything in a `go/` folder and keep the compiler in bin/.
+func goSpec(version string) (Spec, bool) {
+	base := "https://go.dev/dl/go" + version
+	specs := map[string]Spec{
+		"windows/amd64": {
+			Kind: "go", Version: version,
+			URL: base + ".windows-amd64.zip", Format: "zip",
+			MustContain: "bin/go.exe", Strip: 1,
+		},
+		"windows/arm64": {
+			Kind: "go", Version: version,
+			URL: base + ".windows-arm64.zip", Format: "zip",
+			MustContain: "bin/go.exe", Strip: 1,
+		},
+		"darwin/arm64": {
+			Kind: "go", Version: version,
+			URL: base + ".darwin-arm64.tar.gz", Format: "targz",
+			MustContain: "bin/go", Strip: 1,
+		},
+		"darwin/amd64": {
+			Kind: "go", Version: version,
+			URL: base + ".darwin-amd64.tar.gz", Format: "targz",
+			MustContain: "bin/go", Strip: 1,
+		},
+		"linux/amd64": {
+			Kind: "go", Version: version,
+			URL: base + ".linux-amd64.tar.gz", Format: "targz",
+			MustContain: "bin/go", Strip: 1,
+		},
+		"linux/arm64": {
+			Kind: "go", Version: version,
+			URL: base + ".linux-arm64.tar.gz", Format: "targz",
+			MustContain: "bin/go", Strip: 1,
+		},
+	}
+	spec, ok := specs[platform()]
+	return spec, ok
+}
+
+// dotnetSpec renders the archives for one .NET SDK release. The SDK archives
+// are the ones Microsoft documents for a manual, installer-free extract, and
+// they have no wrapping folder: dotnet sits at the archive root.
+func dotnetSpec(version string) (Spec, bool) {
+	base := "https://builds.dotnet.microsoft.com/dotnet/Sdk/" + version + "/dotnet-sdk-" + version
+	specs := map[string]Spec{
+		"windows/amd64": {
+			Kind: "dotnet", Version: version,
+			URL: base + "-win-x64.zip", Format: "zip",
+			MustContain: "dotnet.exe", Strip: 0,
+		},
+		"windows/arm64": {
+			Kind: "dotnet", Version: version,
+			URL: base + "-win-arm64.zip", Format: "zip",
+			MustContain: "dotnet.exe", Strip: 0,
+		},
+		"darwin/arm64": {
+			Kind: "dotnet", Version: version,
+			URL: base + "-osx-arm64.tar.gz", Format: "targz",
+			MustContain: "dotnet", Strip: 0,
+		},
+		"darwin/amd64": {
+			Kind: "dotnet", Version: version,
+			URL: base + "-osx-x64.tar.gz", Format: "targz",
+			MustContain: "dotnet", Strip: 0,
+		},
+		"linux/amd64": {
+			Kind: "dotnet", Version: version,
+			URL: base + "-linux-x64.tar.gz", Format: "targz",
+			MustContain: "dotnet", Strip: 0,
+		},
+		"linux/arm64": {
+			Kind: "dotnet", Version: version,
+			URL: base + "-linux-arm64.tar.gz", Format: "targz",
+			MustContain: "dotnet", Strip: 0,
+		},
+	}
+	spec, ok := specs[platform()]
+	return spec, ok
+}
+
+// phpSpec renders the archive for one Windows PHP release. php.net has no
+// portable build for macOS or Linux — those platforms get PHP from their own
+// package manager — so only Windows is listed, and every other platform simply
+// gets no card. The archive is the official NTS x64 zip: php.exe sits at its
+// root with no wrapping folder, and the VC++ runtime it links against is the
+// machine's, not the archive's (the same shape Laravel Herd unpacks into
+// ~/.config/herd/bin/php<minor> on this machine).
+func phpSpec(version string) (Spec, bool) {
+	if runtime.GOOS != "windows" {
+		return Spec{}, false
+	}
+	line := version
+	if parts := strings.Split(version, "."); len(parts) >= 2 {
+		line = parts[0] + "." + parts[1]
+	}
+	// The build toolchain follows the PHP line: 8.4 and 8.5 are VS17,
+	// 8.6 onwards is VS18, and 8.3 and older are VS16.
+	vs := map[string]string{"8.0": "vs16", "8.1": "vs16", "8.2": "vs16", "8.3": "vs16", "8.4": "vs17", "8.5": "vs17"}[line]
+	if vs == "" {
+		vs = "vs18"
+	}
+	if runtime.GOARCH != "amd64" {
+		return Spec{}, false
+	}
+	return Spec{
+		Kind: "php", Version: version,
+		URL:    "https://downloads.php.net/~windows/releases/php-" + version + "-nts-Win32-" + vs + "-x64.zip",
+		Format: "zip", MustContain: "php.exe", Strip: 0,
+	}, true
+}
+
+// The catalogue entries, one per kind, built from the spec for a version.
+func nodejs(version string) []Installable {
+	spec, ok := nodeSpec(version)
+	return entry("node", "Node.js "+version, version, spec, ok)
+}
+
+func python(version string) []Installable {
+	spec, ok := pythonSpec(version, pythonRelease)
+	return entry("python", "Python "+version, version, spec, ok)
+}
+
+func golang(version string) []Installable {
+	spec, ok := goSpec(version)
+	return entry("go", "Go "+version, version, spec, ok)
+}
+
+func java(releaseName string) []Installable {
+	spec, ok := javaSpec(releaseName)
+	version := javaVersion(releaseName)
+	return entry("java", "Java "+version+" (Temurin)", version, spec, ok)
+}
+
+func dotnet(version string) []Installable {
+	spec, ok := dotnetSpec(version)
+	return entry("dotnet", ".NET SDK "+version, version, spec, ok)
+}
+
+func php(version string) []Installable {
+	spec, ok := phpSpec(version)
+	return entry("php", "PHP "+version, version, spec, ok)
+}
+
+// Catalogue lists everything this release can install, one version per kind.
+// It is the offline baseline: a vendor check can offer something newer, but
+// with no network this is what the screen shows.
+//
+// The set is chosen by what a local project most often needs and what the
+// vendors publish as portable archives: Node.js, Python, Go, Java, .NET and —
+// on Windows only — PHP. Ruby is deliberately absent: its maintained Windows
+// build is an installer rather than a portable archive, so it cannot be
+// unpacked the way ADR-0019 requires.
 var Catalogue = func() []Installable {
-	return nodejs("22.14.0")
+	var entries []Installable
+	entries = append(entries, nodejs("22.14.0")...)
+	entries = append(entries, python("3.13.1")...)
+	entries = append(entries, golang("1.23.4")...)
+	entries = append(entries, java("jdk-21.0.5+11")...)
+	entries = append(entries, dotnet("9.0.101")...)
+	entries = append(entries, php("8.4.28")...)
+	return entries
 }
 
-// Find names the installable for a kind on this machine, if the catalogue
-// has one.
+// Find names the catalogue's installable for a kind on this machine.
 func Find(kindID string) (Installable, bool) {
 	for _, installable := range Catalogue() {
 		if installable.Kind == kindID {
