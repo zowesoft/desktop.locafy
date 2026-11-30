@@ -373,9 +373,11 @@ export function ProjectEnvironmentTab() {
       <div className="flex items-start gap-2 rounded-lg border border-border p-3 text-xs text-muted-foreground">
         <Info className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          <strong className="text-foreground">Precedence:</strong> machine → project → application. A later
-          scope wins on the same name. Locafy adds its runtime path and certificate after your variables, so
-          those cannot be shadowed, and it never writes into the project's source <code>.env</code> file.
+          <strong className="text-foreground">Precedence:</strong> machine → .env → project → application. A
+          later scope wins on the same name, and Locafy adds its runtime path and certificate last, so those
+          cannot be shadowed. It never writes into the project's source <code>.env</code> file — and a
+          framework that reloads its own file over the environment still wins. Stored values live in
+          Locafy's local database, which is not a secret vault: keep API keys in the app's own store.
         </span>
       </div>
 
