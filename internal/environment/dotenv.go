@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -14,21 +13,23 @@ import (
 // than from a stored row. A file value is shown, never edited, in the tab.
 const ScopeFile = "file"
 
-// EnvFiles are the files read from a directory, later ones winning.
-var EnvFiles = []string{".env", ".env.local"}
+// envFiles are the files read from a directory, later ones winning.
+var envFiles = []string{".env", ".env.local"}
 
 // FromFiles reads the project root's .env files and then the application
 // directory's, so an application's values win over the project's and
 // .env.local wins over .env. A missing file is normal and returns nothing.
 func FromFiles(applicationDir string, projectRoot string) ([]Variable, error) {
-	directories := []string{projectRoot}
-	if !samePath(applicationDir, projectRoot) && strings.TrimSpace(applicationDir) != "" {
-		directories = append(directories, applicationDir)
+	// The same directory twice only re-reads the same files, so no comparison
+	// is needed to skip it.
+	directories := []string{projectRoot, applicationDir}
+	if applicationDir == "" {
+		directories = directories[:1]
 	}
 
 	var merged []Variable
 	for _, directory := range directories {
-		for _, name := range EnvFiles {
+		for _, name := range envFiles {
 			variables, err := readEnvFile(filepath.Join(directory, name))
 			if err != nil {
 				return nil, err
@@ -84,7 +85,7 @@ func parseEnvFile(contents string) []Variable {
 		if strings.ContainsRune(value, 0) || len(value) > 8192 {
 			continue
 		}
-		variables = mergeNames(variables, []Variable{{Key: key, Value: value, Scope: ScopeFile}})
+		variables = mergeNames(variables, []Variable{{Key: key, Value: value}})
 	}
 	return variables
 }
@@ -119,19 +120,4 @@ func mergeNames(into []Variable, variables []Variable) []Variable {
 		}
 	}
 	return into
-}
-
-func samePath(a string, b string) bool {
-	if a == "" || b == "" {
-		return a == b
-	}
-	left, errLeft := filepath.Abs(a)
-	right, errRight := filepath.Abs(b)
-	if errLeft != nil || errRight != nil {
-		return a == b
-	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(left, right)
-	}
-	return left == right
 }

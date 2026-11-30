@@ -100,6 +100,8 @@ interface Row {
 
 const environmentKey = (projectID: string) => ["environment", projectID] as const;
 const envApplicationsKey = (projectID: string) => ["applications", projectID] as const;
+const environmentPreviewKey = (projectID: string, applicationID: string) =>
+  ["environment-preview", projectID, applicationID] as const;
 
 const emptyVariable: Variable = {
   id: "",
@@ -107,7 +109,6 @@ const emptyVariable: Variable = {
   applicationID: "",
   key: "",
   value: "",
-  scope: "",
   createdAt: "",
   updatedAt: "",
 };
@@ -134,7 +135,7 @@ export function ProjectEnvironmentTab() {
   const application = (applications.data ?? []).find((entry) => entry.ID === applicationID);
 
   const preview = useQuery({
-    queryKey: ["environment-preview", project.ID, applicationID],
+    queryKey: environmentPreviewKey(project.ID, applicationID),
     queryFn: () => EnvironmentService.Preview(project.ID, applicationID),
     enabled: scope === "application" && applicationID !== "",
   });
@@ -145,22 +146,22 @@ export function ProjectEnvironmentTab() {
   const rows: Row[] =
     scope === "project"
       ? (variables.data ?? [])
-          .filter((variable) => variable.scope === "project")
+          .filter((variable) => variable.applicationID === "")
           .map((variable) => ({
             id: variable.id,
             key: variable.key,
             value: variable.value,
-            scope: variable.scope,
+            scope: "project",
             readOnly: false,
           }))
       : (preview.data ?? [])
           .filter((entry) => entry.scope !== "project")
           .map((entry) => ({
-            id: `${entry.source}:${entry.key}`,
+            id: `${entry.scope}:${entry.key}`,
             key: entry.key,
             value: entry.value,
             scope: entry.scope,
-            readOnly: entry.source === "file",
+            readOnly: entry.scope === "file",
           }));
 
   const save = useMutation({
@@ -175,7 +176,7 @@ export function ProjectEnvironmentTab() {
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: environmentKey(project.ID) });
-      void queryClient.invalidateQueries({ queryKey: ["environment-preview", project.ID, applicationID] });
+      void queryClient.invalidateQueries({ queryKey: environmentPreviewKey(project.ID, applicationID) });
       setDraft(null);
     },
   });
@@ -184,7 +185,7 @@ export function ProjectEnvironmentTab() {
     mutationFn: (id: string) => EnvironmentService.Remove(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: environmentKey(project.ID) });
-      void queryClient.invalidateQueries({ queryKey: ["environment-preview", project.ID, applicationID] });
+      void queryClient.invalidateQueries({ queryKey: environmentPreviewKey(project.ID, applicationID) });
       setRemoving(null);
     },
   });
@@ -417,7 +418,7 @@ export function ProjectEnvironmentTab() {
                 className="font-mono"
               />
             </div>
-            {save.error && <p className="text-xs text-destructive">{saveError(save.error)}</p>}
+            {save.error && <p className="text-xs text-destructive">{messageOf(save.error)}</p>}
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => setDraft(null)}>
                 Cancel
@@ -439,7 +440,7 @@ export function ProjectEnvironmentTab() {
               Processes started after this will no longer receive it. Nothing is written to the project's files.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {remove.error && <p className="text-xs text-destructive">{saveError(remove.error)}</p>}
+          {remove.error && <p className="text-xs text-destructive">{messageOf(remove.error)}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -459,7 +460,7 @@ export function ProjectEnvironmentTab() {
 }
 
 /** Turns a binding error into the sentence the engine sent, if it sent one. */
-function saveError(error: unknown): string {
+function messageOf(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return message.replace(/^Error:\s*/, "");
 }

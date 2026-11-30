@@ -101,7 +101,7 @@ func TestStoredVariablesOverrideTheFileLayer(t *testing.T) {
 	}
 
 	env := ApplyFile([]string{"APP_ENV=machine"}, files)
-	env = Apply(env, []Variable{{Key: "APP_ENV", Value: "stored", Scope: ScopeProject}}, "")
+	env = Apply(env, []Variable{{Key: "APP_ENV", Value: "stored"}}, "")
 
 	if got := envValuesFrom(env)["APP_ENV"]; got != "stored" {
 		t.Fatalf("APP_ENV = %q, want the stored value over the file's", got)
@@ -113,23 +113,23 @@ func TestStoredVariablesOverrideTheFileLayer(t *testing.T) {
 
 func TestResolveMarksTheFileValueAStoredVariableOverrides(t *testing.T) {
 	resolved := Resolve(
-		[]Variable{{Key: "APP_ENV", Value: "stored", Scope: ScopeProject}},
-		[]Variable{{Key: "APP_ENV", Value: "file", Scope: ScopeFile}},
+		[]Variable{{Key: "APP_ENV", Value: "stored"}},
+		[]Variable{{Key: "APP_ENV", Value: "file"}},
 		"",
 	)
 
 	if len(resolved) != 1 {
 		t.Fatalf("resolved = %+v, want one row", resolved)
 	}
-	if resolved[0].Value != "stored" || resolved[0].Source != "stored" || resolved[0].Overridden != ScopeFile {
+	if resolved[0].Value != "stored" || resolved[0].Scope != ScopeProject || resolved[0].Overridden != ScopeFile {
 		t.Fatalf("resolved = %+v, want the stored value over the file's", resolved[0])
 	}
 }
 
 func TestResolveKeepsFileRowsTheApplicationReceives(t *testing.T) {
-	resolved := Resolve(nil, []Variable{{Key: "API_URL", Value: "http://localhost:3000", Scope: ScopeFile}}, "a1")
+	resolved := Resolve(nil, []Variable{{Key: "API_URL", Value: "http://localhost:3000"}}, "a1")
 
-	if len(resolved) != 1 || resolved[0].Scope != ScopeFile || resolved[0].Source != "file" {
+	if len(resolved) != 1 || resolved[0].Scope != ScopeFile {
 		t.Fatalf("resolved = %+v, want the file row", resolved)
 	}
 }

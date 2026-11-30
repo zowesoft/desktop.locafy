@@ -32,7 +32,6 @@ const variable = (overrides: Partial<Variable> = {}): Variable => ({
   applicationID: "",
   key: "DB_HOST",
   value: "127.0.0.1",
-  scope: "project",
   createdAt: "2026-11-30T10:00:00Z",
   updatedAt: "2026-11-30T10:00:00Z",
   ...overrides,
@@ -72,8 +71,8 @@ beforeEach(() => {
   vi.mocked(EnvironmentService.Preview).mockResolvedValue([]);
   vi.mocked(EnvironmentService.List).mockResolvedValue([
     variable(),
-    variable({ id: "v2", key: "APP_ENV", value: "local", scope: "project" }),
-    variable({ id: "v3", key: "DB_HOST", value: "db.internal", scope: "application", applicationID: "a1" }),
+    variable({ id: "v2", key: "APP_ENV", value: "local" }),
+    variable({ id: "v3", key: "DB_HOST", value: "db.internal", applicationID: "a1" }),
   ]);
 });
 
@@ -112,8 +111,8 @@ describe("ProjectEnvironmentTab", () => {
   it("shows an application's effective values and what it overrides", async () => {
     const user = userEvent.setup();
     vi.mocked(EnvironmentService.Preview).mockResolvedValue([
-      { key: "DB_HOST", value: "db.internal", scope: "application", source: "stored", overridden: "project" },
-      { key: "APP_ENV", value: "local", scope: "project", source: "stored", overridden: "" },
+      { key: "DB_HOST", value: "db.internal", scope: "application", overridden: "project" },
+      { key: "APP_ENV", value: "local", scope: "project", overridden: "" },
     ]);
     renderTab();
 
@@ -126,8 +125,8 @@ describe("ProjectEnvironmentTab", () => {
   it("shows an application's .env values as read-only rows", async () => {
     const user = userEvent.setup();
     vi.mocked(EnvironmentService.Preview).mockResolvedValue([
-      { key: "API_URL", value: "http://localhost:3000", scope: "file", source: "file", overridden: "" },
-      { key: "APP_ENV", value: "local", scope: "application", source: "stored", overridden: "" },
+      { key: "API_URL", value: "http://localhost:3000", scope: "file", overridden: "" },
+      { key: "APP_ENV", value: "local", scope: "application", overridden: "" },
     ]);
     renderTab();
 

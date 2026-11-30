@@ -82,7 +82,7 @@ func TestSetLetsAnApplicationScopeRepeatAProjectName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(variables) != 2 || variables[1].Scope != ScopeApplication {
+	if len(variables) != 2 || variables[1].ApplicationID != applicationID {
 		t.Fatalf("list = %+v, want the application entry second", variables)
 	}
 }
@@ -120,7 +120,7 @@ func TestUpdateKeepsTheVariablesScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if updated.Value != "test" || updated.Scope != ScopeApplication || updated.ApplicationID != applicationID {
+	if updated.Value != "test" || updated.ApplicationID != applicationID {
 		t.Fatalf("updated = %+v, want the value changed and the scope kept", updated)
 	}
 }
@@ -178,8 +178,8 @@ func TestInjectSkipsAnotherApplicationsOverrides(t *testing.T) {
 
 func TestResolveMarksTheProjectEntryAnApplicationOverrides(t *testing.T) {
 	variables := []Variable{
-		{Key: "DB_HOST", Value: "127.0.0.1", Scope: ScopeProject},
-		{Key: "DB_HOST", Value: "db.internal", ApplicationID: "a1", Scope: ScopeApplication},
+		{Key: "DB_HOST", Value: "127.0.0.1"},
+		{Key: "DB_HOST", Value: "db.internal", ApplicationID: "a1"},
 	}
 
 	resolved := Resolve(variables, nil, "a1")

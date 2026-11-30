@@ -10,14 +10,10 @@ export interface Preview {
     "value": string;
 
     /**
-     * Scope of the entry that won: project, application, or file.
+     * Scope of the entry that won: project, application, or file. A file entry
+     * is read from a .env, never stored.
      */
     "scope": string;
-
-    /**
-     * Source says where the winning entry came from: stored or file.
-     */
-    "source": string;
 
     /**
      * Scope of an earlier entry this one overrides, empty otherwise.
@@ -34,11 +30,6 @@ export interface Variable {
     "applicationID": string;
     "key": string;
     "value": string;
-
-    /**
-     * Scope is project or application, derived from ApplicationID.
-     */
-    "scope": string;
     "createdAt": string;
     "updatedAt": string;
 }

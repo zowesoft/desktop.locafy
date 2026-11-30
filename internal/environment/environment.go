@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"regexp"
 	"runtime"
-	"sort"
 	"strings"
 
 	"locafy.dev/desktop/internal/db"
@@ -43,10 +42,8 @@ type Variable struct {
 	ApplicationID string `json:"applicationID"`
 	Key           string `json:"key"`
 	Value         string `json:"value"`
-	// Scope is project or application, derived from ApplicationID.
-	Scope     string `json:"scope"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
 }
 
 // List returns a project's variables, project-wide ones first.
@@ -67,7 +64,6 @@ func List(database *sql.DB, projectID string) ([]Variable, error) {
 			&variable.Value, &variable.CreatedAt, &variable.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan environment variable: %w", err)
 		}
-		variable.Scope = scopeOf(variable.ApplicationID)
 		variables = append(variables, variable)
 	}
 	return variables, rows.Err()
@@ -86,7 +82,6 @@ func Get(database *sql.DB, id string) (Variable, error) {
 	if err != nil {
 		return Variable{}, fmt.Errorf("read environment variable: %w", err)
 	}
-	variable.Scope = scopeOf(variable.ApplicationID)
 	return variable, nil
 }
 
@@ -182,9 +177,6 @@ func Apply(env []string, variables []Variable, applicationID string) []string {
 
 	merged := append([]string(nil), env...)
 	for _, set := range [][]Variable{project, application} {
-		sort.SliceStable(set, func(i, j int) bool {
-			return strings.ToUpper(set[i].Key) < strings.ToUpper(set[j].Key)
-		})
 		for _, variable := range set {
 			merged = assign(merged, variable.Key, variable.Value)
 		}
@@ -247,13 +239,6 @@ func checkApplication(database *sql.DB, projectID string, applicationID string) 
 		return ErrApplicationScope
 	}
 	return nil
-}
-
-func scopeOf(applicationID string) string {
-	if applicationID == "" {
-		return ScopeProject
-	}
-	return ScopeApplication
 }
 
 func nullable(value string) any {

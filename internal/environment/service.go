@@ -39,10 +39,9 @@ func (s *Service) Remove(id string) error {
 type Preview struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
-	// Scope of the entry that won: project, application, or file.
+	// Scope of the entry that won: project, application, or file. A file entry
+	// is read from a .env, never stored.
 	Scope string `json:"scope"`
-	// Source says where the winning entry came from: stored or file.
-	Source string `json:"source"`
 	// Scope of an earlier entry this one overrides, empty otherwise.
 	Overridden string `json:"overridden"`
 }
@@ -88,11 +87,11 @@ func Resolve(variables []Variable, files []Variable, applicationID string) []Pre
 	resolved := make(map[string]*Preview, len(variables)+len(files))
 	order := make([]string, 0, len(variables)+len(files))
 
-	add := func(key string, value string, scope string, source string) {
+	add := func(key string, value string, scope string) {
 		name := strings.ToUpper(key)
 		current, seen := resolved[name]
 		if !seen {
-			resolved[name] = &Preview{Key: key, Value: value, Scope: scope, Source: source}
+			resolved[name] = &Preview{Key: key, Value: value, Scope: scope}
 			order = append(order, name)
 			return
 		}
@@ -100,20 +99,19 @@ func Resolve(variables []Variable, files []Variable, applicationID string) []Pre
 		current.Key = key
 		current.Value = value
 		current.Scope = scope
-		current.Source = source
 	}
 
 	for _, file := range files {
-		add(file.Key, file.Value, ScopeFile, "file")
+		add(file.Key, file.Value, ScopeFile)
 	}
 	for _, variable := range variables {
 		if variable.ApplicationID == "" {
-			add(variable.Key, variable.Value, ScopeProject, "stored")
+			add(variable.Key, variable.Value, ScopeProject)
 		}
 	}
 	for _, variable := range variables {
 		if variable.ApplicationID != "" && variable.ApplicationID == applicationID {
-			add(variable.Key, variable.Value, ScopeApplication, "stored")
+			add(variable.Key, variable.Value, ScopeApplication)
 		}
 	}
 
