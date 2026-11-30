@@ -8,17 +8,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOutletContext } from "react-router-dom";
 import {
   AlertTriangle,
-  
-  Copy,
-  Eye,
-  EyeOff,
   ExternalLink,
   Info,
   Layers,
+  Pencil,
+  Plus,
   Terminal as TerminalIcon,
   Trash2,
 } from "lucide-react";
 import * as ProjectsService from "../../bindings/locafy.dev/desktop/internal/projects/service";
+import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
+import * as EnvironmentService from "../../bindings/locafy.dev/desktop/internal/environment/service";
+import type { Variable } from "../../bindings/locafy.dev/desktop/internal/environment/models";
 import { LiveLogs } from "@/components/live-logs";
 import { ProjectServices } from "@/components/project-services";
 import { ProjectDomains } from "@/components/project-domains";
@@ -34,6 +35,24 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Switch } from "@/components/ui/switch";
 import { projectsKey } from "@/lib/projects-query";
 import { notificationsKey } from "@/components/top-bar-status";
@@ -67,71 +86,87 @@ export function ProjectDomainsTab() {
 
 // ─── Environment tab ──────────────────────────────────────────────────────────
 
-type EnvScope = "project" | "application" | "service";
-type EnvSource = "project" | "generated" | "system";
+type EnvScope = "project" | "application";
 
-interface EnvVar {
-  id: string;
-  key: string;
-  value: string;
-  scope: EnvScope;
-  source: EnvSource;
-  masked?: boolean;
-}
+const environmentKey = (projectID: string) => ["environment", projectID] as const;
+const envApplicationsKey = (projectID: string) => ["applications", projectID] as const;
 
-const MOCK_ENV_VARS: EnvVar[] = [
-  { id: "1", key: "APP_ENV", value: "local", scope: "project", source: "project" },
-  { id: "2", key: "APP_DEBUG", value: "true", scope: "project", source: "project" },
-  { id: "3", key: "DB_HOST", value: "127.0.0.1", scope: "project", source: "generated" },
-  { id: "4", key: "DB_PORT", value: "5432", scope: "project", source: "generated" },
-  { id: "5", key: "DB_DATABASE", value: "etugora_dev", scope: "project", source: "generated" },
-  { id: "6", key: "DB_USERNAME", value: "locafy", scope: "project", source: "generated" },
-  { id: "7", key: "DB_PASSWORD", value: "locafy-dev-secret", scope: "project", source: "generated", masked: true },
-  { id: "8", key: "REDIS_HOST", value: "127.0.0.1", scope: "project", source: "generated" },
-  { id: "9", key: "REDIS_PORT", value: "6379", scope: "project", source: "generated" },
-  { id: "10", key: "MAIL_HOST", value: "127.0.0.1", scope: "project", source: "generated" },
-  { id: "11", key: "MAIL_PORT", value: "2525", scope: "project", source: "generated" },
-];
-
-function SourceBadge({ source }: { source: EnvSource }) {
-  if (source === "generated") {
-    return (
-      <Badge variant="secondary" className="text-xs font-normal text-muted-foreground">
-        Generated
-      </Badge>
-    );
-  }
-  if (source === "system") {
-    return (
-      <Badge variant="secondary" className="text-xs font-normal text-muted-foreground">
-        System
-      </Badge>
-    );
-  }
-  return (
-    <Badge
-      variant="secondary"
-      className="bg-primary/10 text-primary border-primary/20 text-xs font-normal"
-    >
-      Project
-    </Badge>
-  );
-}
+const emptyVariable: Variable = {
+  id: "",
+  projectID: "",
+  applicationID: "",
+  key: "",
+  value: "",
+  scope: "",
+  createdAt: "",
+  updatedAt: "",
+};
 
 export function ProjectEnvironmentTab() {
+  const project = useOutletContext<Project>();
+  const queryClient = useQueryClient();
   const [scope, setScope] = useState<EnvScope>("project");
-  const [revealed, setRevealed] = useState<Set<string>>(new Set());
+  const [chosenApplication, setChosenApplication] = useState("");
+  const [draft, setDraft] = useState<{ id?: string; key: string; value: string } | null>(null);
+  const [removing, setRemoving] = useState<Variable | null>(null);
 
-  const toggleReveal = (id: string) => {
-    setRevealed((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
+  const variables = useQuery({
+    queryKey: environmentKey(project.ID),
+    queryFn: () => EnvironmentService.List(project.ID),
+  });
+  const applications = useQuery({
+    queryKey: envApplicationsKey(project.ID),
+    queryFn: () => ApplicationsService.List(project.ID),
+  });
 
-  const filtered = MOCK_ENV_VARS.filter((v) => v.scope === scope);
+  // The select starts on the first application once the list arrives.
+  const applicationID = chosenApplication || applications.data?.[0]?.ID || "";
+  const application = (applications.data ?? []).find((entry) => entry.ID === applicationID);
+
+  const rows = (variables.data ?? []).filter((variable) =>
+    scope === "project"
+      ? variable.scope === "project"
+      : variable.scope === "application" && variable.applicationID === applicationID,
+  );
+
+  const preview = useQuery({
+    queryKey: ["environment-preview", project.ID, applicationID],
+    queryFn: () => EnvironmentService.Preview(project.ID, applicationID),
+    enabled: scope === "application" && applicationID !== "",
+  });
+
+  const save = useMutation({
+    mutationFn: (input: { id?: string; key: string; value: string }) =>
+      EnvironmentService.Set({
+        ...emptyVariable,
+        id: input.id ?? "",
+        projectID: project.ID,
+        applicationID: scope === "application" ? applicationID : "",
+        key: input.key,
+        value: input.value,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: environmentKey(project.ID) });
+      void queryClient.invalidateQueries({ queryKey: ["environment-preview", project.ID, applicationID] });
+      setDraft(null);
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => EnvironmentService.Remove(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: environmentKey(project.ID) });
+      void queryClient.invalidateQueries({ queryKey: ["environment-preview", project.ID, applicationID] });
+      setRemoving(null);
+    },
+  });
+
+  const scopeNote =
+    scope === "project"
+      ? "Every application of this project receives these values."
+      : application
+        ? `Only ${application.Name} receives these values; they override the project's.`
+        : "Add an application to give it its own values.";
 
   return (
     <SectionWrap>
@@ -139,125 +174,250 @@ export function ProjectEnvironmentTab() {
         <div>
           <h2 className="text-base font-semibold">Environment</h2>
           <p className="text-xs text-muted-foreground">
-            Variables injected into this project's processes
+            Variables injected into this project's processes when they start
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button size="sm" variant="outline">
-            Import .env
-          </Button>
-          <Button size="sm" variant="outline">
-            Export
-          </Button>
-        </div>
+        <Button
+          size="sm"
+          onClick={() => setDraft({ key: "", value: "" })}
+          disabled={scope === "application" && applicationID === ""}
+        >
+          <Plus className="size-3.5" />
+          Add variable
+        </Button>
       </div>
 
       {/* Scope selector */}
-      <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
-        {(["project", "application", "service"] as EnvScope[]).map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setScope(s)}
-            className={cn(
-              "rounded px-3 py-1 text-sm capitalize transition-colors",
-              scope === s
-                ? "bg-card text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
+          {(["project", "application"] as EnvScope[]).map((entry) => (
+            <button
+              key={entry}
+              type="button"
+              onClick={() => setScope(entry)}
+              className={cn(
+                "rounded px-3 py-1 text-sm capitalize transition-colors",
+                scope === entry
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {entry}
+            </button>
+          ))}
+        </div>
+        {scope === "application" && (
+          <select
+            aria-label="Application"
+            value={applicationID}
+            onChange={(event) => setChosenApplication(event.target.value)}
+            className="h-8 rounded-md border border-border bg-card px-2 text-sm"
+            disabled={(applications.data ?? []).length === 0}
           >
-            {s}
-          </button>
-        ))}
+            {(applications.data ?? []).length === 0 && <option value="">No applications yet</option>}
+            {(applications.data ?? []).map((entry) => (
+              <option key={entry.ID} value={entry.ID}>
+                {entry.Name}
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="text-xs text-muted-foreground">{scopeNote}</span>
       </div>
 
-      {/* Env var table */}
+      {/* Variables */}
       <div className="overflow-hidden rounded-lg border border-border">
         <table className="w-full text-sm">
           <thead className="border-b border-border bg-muted/40">
             <tr>
-              <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">
-                Key
-              </th>
-              <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">
-                Value
-              </th>
-              <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">
-                Source
-              </th>
+              <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Key</th>
+              <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Value</th>
+              <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Scope</th>
               <th className="px-4 py-2.5" />
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {filtered.map((env) => {
-              const isRevealed = revealed.has(env.id);
-              return (
-                <tr key={env.id} className="hover:bg-muted/30">
-                  <td className="px-4 py-2.5 font-mono text-xs font-medium">{env.key}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs">
-                    {env.masked && !isRevealed
-                      ? "••••••••••••"
-                      : env.value}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <SourceBadge source={env.source} />
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <div className="flex justify-end gap-1">
-                      {env.masked && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2"
-                          onClick={() => toggleReveal(env.id)}
-                          title={isRevealed ? "Hide" : "Reveal"}
-                        >
-                          {isRevealed ? (
-                            <EyeOff className="size-3.5" />
-                          ) : (
-                            <Eye className="size-3.5" />
-                          )}
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2"
-                        title="Copy value"
-                        onClick={() => void navigator.clipboard.writeText(env.value)}
-                      >
-                        <Copy className="size-3.5" />
-                      </Button>
-                      {env.source === "project" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2 text-destructive hover:text-destructive"
-                          title="Delete variable"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
+            {rows.map((variable) => (
+              <tr key={variable.id} className="hover:bg-muted/30">
+                <td className="px-4 py-2.5 font-mono text-xs font-medium">{variable.key}</td>
+                <td className="px-4 py-2.5 font-mono text-xs break-all">{variable.value || "—"}</td>
+                <td className="px-4 py-2.5">
+                  <Badge
+                    variant="secondary"
+                    className={cn(
+                      "text-xs font-normal",
+                      variable.scope === "application"
+                        ? "border-primary/20 bg-primary/10 text-primary"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {variable.scope === "application" ? "Application" : "Project"}
+                  </Badge>
+                </td>
+                <td className="px-4 py-2.5">
+                  <div className="flex justify-end gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2"
+                      title="Edit variable"
+                      onClick={() => setDraft({ id: variable.id, key: variable.key, value: variable.value })}
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-destructive hover:text-destructive"
+                      title="Delete variable"
+                      onClick={() => setRemoving(variable)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
+        {rows.length === 0 && (
+          <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+            {variables.isLoading
+              ? "Reading variables…"
+              : scope === "project"
+                ? "No project variables yet. Add one, or add one to a single application."
+                : application
+                  ? `${application.Name} has no variables of its own; it receives the project's.`
+                  : "Add an application before giving it its own variables."}
+          </div>
+        )}
       </div>
+
+      {/* Effective environment */}
+      {scope === "application" && applicationID !== "" && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm">What {application?.Name ?? "this application"} sees</CardTitle>
+            <CardDescription className="text-xs">
+              The project's variables with the application's overrides applied — the last word before the
+              machine's own environment.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-1">
+            {(preview.data ?? []).length === 0 && (
+              <p className="text-xs text-muted-foreground">No variables reach this process yet.</p>
+            )}
+            {(preview.data ?? []).map((entry) => (
+              <div key={entry.key} className="flex items-center justify-between gap-3 text-xs">
+                <span className="font-mono font-medium">{entry.key}</span>
+                <span className="flex items-center gap-2">
+                  {entry.overridden && (
+                    <Badge variant="secondary" className="text-[10px] font-normal text-muted-foreground">
+                      overrides project
+                    </Badge>
+                  )}
+                  <span className="truncate font-mono text-muted-foreground">{entry.value || "—"}</span>
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Precedence note */}
       <div className="flex items-start gap-2 rounded-lg border border-border p-3 text-xs text-muted-foreground">
         <Info className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          <strong className="text-foreground">Precedence:</strong> machine → project → application
-          → service. Locafy-generated variables (host, port, credentials) are injected at runtime
-          and do not overwrite your source .env files.
+          <strong className="text-foreground">Precedence:</strong> machine → project → application. A later
+          scope wins on the same name. Locafy adds its runtime path and certificate after your variables, so
+          those cannot be shadowed, and it never writes into the project's source <code>.env</code> file.
         </span>
       </div>
+
+      {/* Add or edit */}
+      <Dialog open={draft !== null} onOpenChange={(open) => !open && setDraft(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{draft?.id ? "Edit variable" : "Add variable"}</DialogTitle>
+            <DialogDescription>
+              {scope === "project"
+                ? "Injected into every application of this project."
+                : `Injected into ${application?.Name ?? "the application"} instead of the project's value.`}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (draft) save.mutate(draft);
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="env-key">Name</Label>
+              <Input
+                id="env-key"
+                autoFocus
+                value={draft?.key ?? ""}
+                onChange={(event) => setDraft((current) => (current ? { ...current, key: event.target.value } : current))}
+                placeholder="DATABASE_URL"
+                className="font-mono"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="env-value">Value</Label>
+              <Input
+                id="env-value"
+                value={draft?.value ?? ""}
+                onChange={(event) => setDraft((current) => (current ? { ...current, value: event.target.value } : current))}
+                placeholder="postgresql://locafy@127.0.0.1:5432/app"
+                className="font-mono"
+              />
+            </div>
+            {save.error && <p className="text-xs text-destructive">{saveError(save.error)}</p>}
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setDraft(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={save.isPending || !draft?.key.trim()}>
+                {draft?.id ? "Save" : "Add variable"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete */}
+      <AlertDialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {removing?.key}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Processes started after this will no longer receive it. Nothing is written to the project's files.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {remove.error && <p className="text-xs text-destructive">{saveError(remove.error)}</p>}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(event) => {
+                event.preventDefault();
+                if (removing) remove.mutate(removing.id);
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </SectionWrap>
   );
+}
+
+/** Turns a binding error into the sentence the engine sent, if it sent one. */
+function saveError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error:\s*/, "");
 }
 
 // ─── Logs tab (project-scoped) ────────────────────────────────────────────────

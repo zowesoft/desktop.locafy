@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"locafy.dev/desktop/internal/environment"
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/process"
@@ -187,6 +188,16 @@ func (s *Supervisor) Start(id string) (Application, error) {
 			return app, s.fail(app.ID, fmt.Errorf("the assigned runtime is not available: %w", err))
 		}
 		runtimeDir = filepath.Dir(copy.Path)
+	}
+
+	// The project's variables and then the application's own overrides win over
+	// the machine environment; the assigned runtime's directory still goes
+	// ahead of whatever PATH they set, and the certificate is added last.
+	env, err = environment.Inject(s.database, project.ID, app.ID, env)
+	if err != nil {
+		return app, s.fail(app.ID, fmt.Errorf("read the project's environment variables: %w", err))
+	}
+	if runtimeDir != "" {
 		env = prependPath(env, runtimeDir)
 	}
 

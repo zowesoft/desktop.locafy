@@ -21,6 +21,7 @@ import (
 	"locafy.dev/desktop/internal/diagnostics"
 	"locafy.dev/desktop/internal/dialogs"
 	"locafy.dev/desktop/internal/downloads"
+	"locafy.dev/desktop/internal/environment"
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/machine"
 	"locafy.dev/desktop/internal/network"
@@ -109,6 +110,7 @@ func run() error {
 		slog.Info("history pruned to its retention window", "rows", pruned)
 	}
 	networkService := network.NewService(database)
+	environmentService := environment.NewService(database)
 	scaffoldService := scaffold.NewService(database)
 	runtimesService := runtimes.NewService()
 	downloadsService := downloads.NewService(downloads.NewManager(
@@ -134,6 +136,7 @@ func run() error {
 			application.NewService(diagnosticsService),
 			application.NewService(analyticsService),
 			application.NewService(networkService),
+			application.NewService(environmentService),
 			application.NewService(scaffoldService),
 			application.NewService(runtimesService),
 			application.NewService(downloadsService),
