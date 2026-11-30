@@ -3,6 +3,7 @@ package downloads
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -347,5 +348,92 @@ func TestCatalogueEntriesAreInstallable(t *testing.T) {
 		if !seen[kind] {
 			t.Errorf("no installable for %s on %s/%s", kind, runtime.GOOS, runtime.GOARCH)
 		}
+	}
+}
+
+func TestUninstallDeletesTheFolderAndTheRow(t *testing.T) {
+	archive := zipArchive(t, map[string]string{"node-v22.14.0-win-x64/node.exe": "stub"})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(archive)
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	spec := Spec{Kind: "node", Version: "22.14.0", URL: server.URL + "/node.zip", Format: "zip", MustContain: "node.exe", Strip: 1}
+	withCatalogue(t, spec)
+	manager, root := openManager(t, handler)
+
+	job, err := manager.Start("node")
+	if err != nil {
+		t.Fatalf("start install: %v", err)
+	}
+	waitForState(t, manager, job.ID, StateSucceeded)
+
+	target, err := manager.Uninstall(job.ID)
+	if err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	want := filepath.Join(root, "node", "22.14.0")
+	if target != want {
+		t.Errorf("uninstall reported %q, want %q", target, want)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Errorf("the installed folder survived the uninstall: %v", err)
+	}
+	if _, err := manager.Get(job.ID); err != ErrNotFound {
+		t.Errorf("the job row survived the uninstall: %v", err)
+	}
+
+	// A job that never produced files has nothing to delete.
+	if _, err := manager.Uninstall("nope"); err != ErrNotFound {
+		t.Errorf("uninstall of an unknown job err = %v, want not found", err)
+	}
+}
+
+func TestUninstallRefusesWhileAnApplicationPinsTheCopy(t *testing.T) {
+	archive := zipArchive(t, map[string]string{"node-v22.14.0-win-x64/node.exe": "stub"})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(archive)
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	spec := Spec{Kind: "node", Version: "22.14.0", URL: server.URL + "/node.zip", Format: "zip", MustContain: "node.exe", Strip: 1}
+	withCatalogue(t, spec)
+	manager, root := openManager(t, handler)
+
+	job, err := manager.Start("node")
+	if err != nil {
+		t.Fatalf("start install: %v", err)
+	}
+	waitForState(t, manager, job.ID, StateSucceeded)
+	target := filepath.Join(root, "node", "22.14.0")
+
+	// An application pins the managed copy the install just produced.
+	if _, err := manager.db.Exec(`INSERT INTO projects (id, name, root_path) VALUES (?, ?, ?)`,
+		"p1", "Etugora", t.TempDir()); err != nil {
+		t.Fatalf("insert project: %v", err)
+	}
+	if _, err := manager.db.Exec(`INSERT INTO applications (id, project_id, name, directory, runtime_id)
+		VALUES (?, ?, ?, ?, ?)`,
+		"a1", "p1", "Etugora Web", ".", "node@"+filepath.Join(target, "node.exe")); err != nil {
+		t.Fatalf("insert application: %v", err)
+	}
+
+	path, err := manager.Uninstall(job.ID)
+	if !errors.Is(err, ErrPinned) {
+		t.Fatalf("uninstall err = %v, want the pinned refusal", err)
+	}
+	if !strings.Contains(err.Error(), "Etugora Web") {
+		t.Errorf("refusal %q does not name the application", err)
+	}
+	if path != "" {
+		t.Errorf("a refused uninstall reported %q", path)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Errorf("the pinned copy was deleted anyway: %v", err)
+	}
+	if _, err := manager.Get(job.ID); err != nil {
+		t.Errorf("the job row was dropped by a refused uninstall: %v", err)
 	}
 }

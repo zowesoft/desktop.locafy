@@ -38,7 +38,15 @@ func (s *Service) Cancel(id string) error {
 	return s.manager.Cancel(id)
 }
 
-// Remove takes a finished job out of the history.
+// Remove takes a finished job out of the history, leaving any installed files
+// where they are.
 func (s *Service) Remove(id string) error {
 	return s.manager.Remove(id)
+}
+
+// Uninstall deletes the folder a succeeded job installed and drops its history
+// row, refusing while an application still pins a copy inside it. It returns
+// the directory that was deleted so the view can report where the files went.
+func (s *Service) Uninstall(id string) (string, error) {
+	return s.manager.Uninstall(id)
 }
