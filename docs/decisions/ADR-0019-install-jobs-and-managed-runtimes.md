@@ -81,3 +81,19 @@ pretending a check happened.
 The engine also re-checks the vendors every six hours (`downloads.RefreshInterval`),
 so the update cards no longer depend on someone opening the screen and a vendor
 that was unreachable at startup is retried on its own.
+
+## Update 2026-12-01 — a runtime is a ladder, not one version
+
+The catalogue used to hold one version per runtime. That served new projects
+and nobody else: a project pinned to PHP 7.4, Node.js 18 or Go 1.22 had no way
+to get the runtime it needs. Each kind is now a ladder of the newest patch on
+every line a local project plausibly still pins, read from the vendor's own
+feed: Node.js 18/20/22/24/26, Python 3.9–3.13, Go 1.22–1.27, Java 17/21/25,
+.NET 6/8/9/10/11 and PHP 7.4–8.6 (the 7.4 archive names the vc15 toolchain,
+the later lines vs16, vs17 and vs18). The Downloads screen groups the ladder
+under one card per runtime, marks which copies are installed, and keeps a
+vendor-found version at the top of its kind.
+
+`Updates` therefore reports one line per kind, with `versions` listing every
+managed copy on disk so the screen can mark each ladder entry; the newest copy
+still decides whether an update is offered.

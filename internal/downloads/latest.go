@@ -170,7 +170,7 @@ func (m *Manager) installableFor(kindID string, version string) (Installable, bo
 	if offer, ok := m.cachedInstallable(kindID, version); ok {
 		return offer, true
 	}
-	if catalogue, ok := Find(kindID); ok && catalogue.Version == version {
+	if catalogue, ok := FindVersion(kindID, version); ok {
 		return catalogue, true
 	}
 	return Installable{}, false
@@ -305,7 +305,7 @@ func parseJava(assets []javaAsset) (Installable, error) {
 		if asset.ReleaseName == "" {
 			continue
 		}
-		spec, ok := javaSpec(asset.ReleaseName)
+		spec, ok := javaSpec(javaMajor(asset.ReleaseName), asset.ReleaseName)
 		if !ok {
 			continue
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 
 	"locafy.dev/desktop/internal/tools"
 )
@@ -39,6 +40,9 @@ type Update struct {
 	URL string `json:"url"`
 	// Installed is the newest managed version on disk, empty when none is.
 	Installed string `json:"installed"`
+	// Versions lists every managed version of the kind on disk, newest
+	// first, so the screen can mark each ladder entry that is installed.
+	Versions []string `json:"versions"`
 	// JobID and TargetDir name the installed copy, so the view can point at
 	// the folder an update would sit beside and the history row that can
 	// uninstall it.
@@ -59,11 +63,27 @@ func (m *Manager) Updates() ([]Update, error) {
 	}
 	vendor, _ := m.vendorOffers()
 
-	updates := []Update{}
+	// The offer is the newest entry on each kind's ladder, in the ladder's
+	// own order, so a kind is one line however many versions it lists.
+	order := []string{}
+	newest := map[string]Installable{}
 	for _, catalogueEntry := range Catalogue() {
-		installable := catalogueEntry
+		current, seen := newest[catalogueEntry.Kind]
+		if !seen {
+			order = append(order, catalogueEntry.Kind)
+			newest[catalogueEntry.Kind] = catalogueEntry
+			continue
+		}
+		if tools.CompareVersions(current.Version, catalogueEntry.Version) < 0 {
+			newest[catalogueEntry.Kind] = catalogueEntry
+		}
+	}
+
+	updates := []Update{}
+	for _, kind := range order {
+		installable := newest[kind]
 		source := "catalogue"
-		if checked, ok := vendor[catalogueEntry.Kind]; ok {
+		if checked, ok := vendor[kind]; ok && tools.CompareVersions(checked.Version, installable.Version) > 0 {
 			installable = checked
 			source = "vendor"
 		}
@@ -77,6 +97,7 @@ func (m *Manager) Updates() ([]Update, error) {
 		}
 		if copy, ok := installed[installable.Kind]; ok {
 			update.Installed = copy.Installed
+			update.Versions = copy.Versions
 			update.JobID = copy.JobID
 			update.TargetDir = copy.TargetDir
 			switch newer := tools.CompareVersions(copy.Installed, installable.Version); {
@@ -93,9 +114,10 @@ func (m *Manager) Updates() ([]Update, error) {
 	return updates, nil
 }
 
-// installedCopies reads the newest succeeded install per kind that still
-// exists on disk. A job whose folder is gone no longer describes an installed
-// runtime, so it is skipped rather than reported as current.
+// installedCopies reads every succeeded install that still exists on disk,
+// grouped by kind with the newest first. A job whose folder is gone no longer
+// describes an installed runtime, so it is skipped rather than reported as
+// current.
 func (m *Manager) installedCopies() (map[string]Update, error) {
 	rows, err := m.db.Query(`SELECT id, kind_id, spec, target_dir FROM install_jobs WHERE state = ?`, StateSucceeded)
 	if err != nil {
@@ -103,7 +125,7 @@ func (m *Manager) installedCopies() (map[string]Update, error) {
 	}
 	defer rows.Close()
 
-	newest := map[string]Update{}
+	copies := map[string]Update{}
 	for rows.Next() {
 		var id, kindID, specJSON, target string
 		if err := rows.Scan(&id, &kindID, &specJSON, &target); err != nil {
@@ -116,15 +138,19 @@ func (m *Manager) installedCopies() (map[string]Update, error) {
 		if info, err := os.Stat(target); err != nil || !info.IsDir() {
 			continue
 		}
-		current, seen := newest[kindID]
-		if !seen || tools.CompareVersions(spec.Version, current.Installed) > 0 {
-			newest[kindID] = Update{
-				Kind:      kindID,
-				Installed: spec.Version,
-				JobID:     id,
-				TargetDir: target,
-			}
+		copy := copies[kindID]
+		copy.Kind = kindID
+		copy.Versions = append(copy.Versions, spec.Version)
+		if tools.CompareVersions(spec.Version, copy.Installed) > 0 {
+			copy.Installed = spec.Version
+			copy.JobID = id
+			copy.TargetDir = target
 		}
+		copies[kindID] = copy
 	}
-	return newest, rows.Err()
+	for kind, copy := range copies {
+		sort.Sort(sort.Reverse(sort.StringSlice(copy.Versions)))
+		copies[kind] = copy
+	}
+	return copies, rows.Err()
 }

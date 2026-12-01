@@ -65,6 +65,7 @@ const update = (overrides: Partial<Update> = {}): Update => ({
   source: "catalogue",
   url: "https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip",
   installed: "",
+  versions: [],
   jobId: "",
   targetDir: "",
   state: "missing",
@@ -184,6 +185,31 @@ describe("DownloadsScreen", () => {
     });
   });
 
+  it("lists every catalogue version under one card per runtime", async () => {
+    const older: Installable = {
+      ...installable,
+      version: "20.20.2",
+      label: "Node.js 20.20.2",
+      spec: {
+        ...installable.spec,
+        version: "20.20.2",
+        url: "https://nodejs.org/dist/v20.20.2/node-v20.20.2-win-x64.zip",
+      },
+    };
+    vi.mocked(DownloadsService.Installables).mockResolvedValue([installable, older]);
+    vi.mocked(DownloadsService.Updates).mockResolvedValue([update({ versions: ["20.20.2"] })]);
+
+    renderWithQuery(<DownloadsScreen />);
+
+    // One card for the runtime, with both versions offered under it.
+    expect(await screen.findByText("Node.js 22.14.0")).toBeInTheDocument();
+    // One runtime heading for both versions, not one card per version.
+    expect(screen.getAllByText("Node.js", { exact: true })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Install 22.14.0" })).toBeEnabled();
+    expect(screen.getByText("20.20.2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Installed" })).toBeDisabled();
+  });
+
   it("says which vendors could not be reached", async () => {
     vi.mocked(DownloadsService.CheckLatest).mockResolvedValue({
       checked: 3,
@@ -231,6 +257,7 @@ describe("DownloadsScreen", () => {
         source: "catalogue",
         url: "https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip",
         installed: "20.11.0",
+        versions: ["20.11.0"],
         jobId: "j3",
         targetDir: job().targetDir,
         state: "update",

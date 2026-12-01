@@ -106,20 +106,30 @@ func javaVersion(releaseName string) string {
 	return name
 }
 
+// javaMajor reads the feature release out of an Adoptium release name
+// ("jdk-21.0.5+11" becomes "21"), which is the folder its archives live under.
+func javaMajor(releaseName string) string {
+	name := strings.TrimPrefix(strings.TrimSpace(releaseName), "jdk-")
+	if index := strings.IndexAny(name, ".+-"); index > 0 {
+		return name[:index]
+	}
+	return name
+}
+
 // javaSpec renders the archive for one Eclipse Temurin release, the build of
 // OpenJDK that publishes portable archives for every supported platform. The
 // archive's root folder carries the vendor's version-plus-build name, so the
 // wrapping folder is stripped. The release tag in the URL is escaped
 // (jdk-21.0.5%2B11) because the build number joins it with a plus.
-func javaSpec(releaseName string) (Spec, bool) {
+func javaSpec(major string, releaseName string) (Spec, bool) {
 	version := javaVersion(releaseName)
-	if version == "" {
+	if version == "" || major == "" {
 		return Spec{}, false
 	}
 	tag := strings.ReplaceAll(releaseName, "+", "%2B")
 	assets := strings.ReplaceAll(strings.TrimPrefix(releaseName, "jdk-"), "+", "_")
-	base := "https://github.com/adoptium/temurin21-binaries/releases/download/" +
-		tag + "/OpenJDK21U-jdk_"
+	base := "https://github.com/adoptium/temurin" + major + "-binaries/releases/download/" +
+		tag + "/OpenJDK" + major + "U-jdk_"
 	specs := map[string]Spec{
 		"windows/amd64": {
 			Kind: "java", Version: version,
@@ -296,7 +306,7 @@ func phpSpec(version string) (Spec, bool) {
 	}
 	// The build toolchain follows the PHP line: 8.4 and 8.5 are VS17,
 	// 8.6 onwards is VS18, and 8.3 and older are VS16.
-	vs := map[string]string{"8.0": "vs16", "8.1": "vs16", "8.2": "vs16", "8.3": "vs16", "8.4": "vs17", "8.5": "vs17"}[line]
+	vs := map[string]string{"7.4": "vc15", "8.0": "vs16", "8.1": "vs16", "8.2": "vs16", "8.3": "vs16", "8.4": "vs17", "8.5": "vs17"}[line]
 	if vs == "" {
 		vs = "vs18"
 	}
@@ -327,7 +337,7 @@ func golang(version string) []Installable {
 }
 
 func java(releaseName string) []Installable {
-	spec, ok := javaSpec(releaseName)
+	spec, ok := javaSpec(javaMajor(releaseName), releaseName)
 	version := javaVersion(releaseName)
 	return entry("java", "Java "+version+" (Temurin)", version, spec, ok)
 }
@@ -342,9 +352,24 @@ func php(version string) []Installable {
 	return entry("php", "PHP "+version, version, spec, ok)
 }
 
-// Catalogue lists everything this release can install, one version per kind.
-// It is the offline baseline: a vendor check can offer something newer, but
-// with no network this is what the screen shows.
+// The version ladder per runtime, newest first. Each list holds the newest
+// patch of every line a local project still plausibly pins: an old project
+// keeps its framework on the major it was written for, so offering only the
+// current release would make Locafy useless to it. The versions are the ones
+// the vendors serve today and were read from their own feeds on 2026-12-01.
+var (
+	nodeVersions   = []string{"26.14.0", "24.23.0", "22.23.5", "20.20.2", "18.20.8"}
+	pythonVersions = []string{"3.13.1", "3.12.8", "3.11.11", "3.10.16", "3.9.21"}
+	goVersions     = []string{"1.27.4", "1.26.9", "1.25.8", "1.24.9", "1.23.11", "1.22.12"}
+	javaReleases   = []string{"jdk-25.0.5.1+2", "jdk-21.0.13.1+2", "jdk-17.0.21.1+2"}
+	dotnetVersions = []string{"11.0.100", "10.0.404", "9.0.321", "8.0.428", "6.0.428"}
+	phpVersions    = []string{"8.6.0", "8.5.13", "8.4.28", "8.3.37", "8.2.36", "8.1.34", "8.0.30", "7.4.33"}
+)
+
+// Catalogue lists everything this release can install: every version on each
+// runtime's ladder. It is the offline baseline: a vendor check can offer
+// something newer at the top of a kind, but with no network this is what the
+// screen shows.
 //
 // The set is chosen by what a local project most often needs and what the
 // vendors publish as portable archives: Node.js, Python, Go, Java, .NET and —
@@ -353,13 +378,36 @@ func php(version string) []Installable {
 // unpacked the way ADR-0019 requires.
 var Catalogue = func() []Installable {
 	var entries []Installable
-	entries = append(entries, nodejs("22.14.0")...)
-	entries = append(entries, python("3.13.1")...)
-	entries = append(entries, golang("1.23.4")...)
-	entries = append(entries, java("jdk-21.0.5+11")...)
-	entries = append(entries, dotnet("9.0.101")...)
-	entries = append(entries, php("8.4.28")...)
+	for _, version := range nodeVersions {
+		entries = append(entries, nodejs(version)...)
+	}
+	for _, version := range pythonVersions {
+		entries = append(entries, python(version)...)
+	}
+	for _, version := range goVersions {
+		entries = append(entries, golang(version)...)
+	}
+	for _, release := range javaReleases {
+		entries = append(entries, java(release)...)
+	}
+	for _, version := range dotnetVersions {
+		entries = append(entries, dotnet(version)...)
+	}
+	for _, version := range phpVersions {
+		entries = append(entries, php(version)...)
+	}
 	return entries
+}
+
+// FindVersion names the catalogue entry for one exact version, so a button for
+// an older line on the ladder installs that line rather than the newest.
+func FindVersion(kindID string, version string) (Installable, bool) {
+	for _, installable := range Catalogue() {
+		if installable.Kind == kindID && installable.Version == version {
+			return installable, true
+		}
+	}
+	return Installable{}, false
 }
 
 // Find names the catalogue's installable for a kind on this machine.

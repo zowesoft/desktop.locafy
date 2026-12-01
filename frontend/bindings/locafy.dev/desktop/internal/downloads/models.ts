@@ -118,6 +118,12 @@ export interface Update {
     "installed": string;
 
     /**
+     * Versions lists every managed version of the kind on disk, newest
+     * first, so the screen can mark each ladder entry that is installed.
+     */
+    "versions": string[] | null;
+
+    /**
      * JobID and TargetDir name the installed copy, so the view can point at
      * the folder an update would sit beside and the history row that can
      * uninstall it.

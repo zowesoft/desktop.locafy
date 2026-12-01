@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"locafy.dev/desktop/internal/db"
+	"locafy.dev/desktop/internal/tools"
 )
 
 func openManager(t *testing.T, handler http.Handler) (*Manager, string) {
@@ -300,9 +301,12 @@ func TestCatalogueEntriesAreInstallable(t *testing.T) {
 		if entry.Kind == "" || entry.Version == "" || entry.Label == "" {
 			t.Errorf("entry %+v is missing its kind, version or label", entry)
 		}
-		if seen[entry.Kind] {
-			t.Errorf("kind %q appears twice", entry.Kind)
+		// A kind appears once per version on its ladder, never twice for the
+		// same version.
+		if seen[entry.Kind+"@"+entry.Version] {
+			t.Errorf("%s %s appears twice", entry.Kind, entry.Version)
 		}
+		seen[entry.Kind+"@"+entry.Version] = true
 		seen[entry.Kind] = true
 		if entry.Spec.Kind != entry.Kind || entry.Spec.Version != entry.Version {
 			t.Errorf("entry %q disagrees with its spec", entry.Kind)
@@ -316,8 +320,10 @@ func TestCatalogueEntriesAreInstallable(t *testing.T) {
 		if entry.Spec.MustContain == "" {
 			t.Errorf("%s does not say what proves the unpack", entry.Kind)
 		}
-		if found, ok := Find(entry.Kind); !ok || found.Version != entry.Version {
-			t.Errorf("Find cannot name %q", entry.Kind)
+		// Find names the newest version of the kind, wherever the entry
+		// sits on the ladder.
+		if found, ok := Find(entry.Kind); !ok || tools.CompareVersions(found.Version, entry.Version) < 0 {
+			t.Errorf("Find returned %q for %q, want the newest version", found.Version, entry.Kind)
 		}
 	}
 
@@ -559,13 +565,13 @@ func TestVendorParsersPickTheNewestInstallable(t *testing.T) {
 
 func TestUpdatesPreferTheVendorVersion(t *testing.T) {
 	manager, _ := openManager(t, nil)
-	spec, ok := nodeSpec("24.11.0")
+	spec, ok := nodeSpec("28.0.0")
 	if !ok {
 		t.Skip("no Node.js archive for this machine")
 	}
 	manager.latest = map[string]vendorOffer{
 		"node": {
-			installable: Installable{Kind: "node", Label: "Node.js 24.11.0", Version: "24.11.0", Spec: spec},
+			installable: Installable{Kind: "node", Label: "Node.js 28.0.0", Version: "28.0.0", Spec: spec},
 			checkedAt:   time.Now(),
 		},
 	}
@@ -578,7 +584,7 @@ func TestUpdatesPreferTheVendorVersion(t *testing.T) {
 		if update.Kind != "node" {
 			continue
 		}
-		if update.Latest != "24.11.0" || update.Source != "vendor" || update.Label != "Node.js 24.11.0" {
+		if update.Latest != "28.0.0" || update.Source != "vendor" || update.Label != "Node.js 28.0.0" {
 			t.Errorf("node update = %+v, want the vendor offer", update)
 		}
 		if update.State != StateMissing {
@@ -621,6 +627,61 @@ func TestInstallVersionInstallsTheNamedVendorVersion(t *testing.T) {
 	}
 }
 
+// A runtime ships as a ladder of versions, not one entry: a project pinned to
+// an older line must still find its runtime, and the card has to know every
+// copy that is on disk, not only the newest.
+func TestCatalogueOffersEveryVersionOfARuntime(t *testing.T) {
+	counts := map[string]int{}
+	for _, entry := range Catalogue() {
+		counts[entry.Kind]++
+		if entry.Spec.URL == "" || entry.Spec.Version != entry.Version {
+			t.Errorf("%s %s has an inconsistent spec", entry.Kind, entry.Version)
+		}
+	}
+	for kind, count := range counts {
+		if count < 2 {
+			t.Errorf("%s lists %d version, want a ladder", kind, count)
+		}
+	}
+
+	// The PHP ladder spans the releases legacy projects are still on, and the
+	// oldest one names the toolchain php.net built it with.
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		seen := map[string]string{}
+		for _, entry := range Catalogue() {
+			if entry.Kind == "php" {
+				seen[entry.Version] = entry.Spec.URL
+			}
+		}
+		for _, version := range []string{"7.4.33", "8.1.34", "8.6.0"} {
+			if seen[version] == "" {
+				t.Errorf("PHP %s is not on the ladder", version)
+			}
+		}
+		if !strings.Contains(seen["7.4.33"], "-Win32-vc15-") {
+			t.Errorf("PHP 7.4.33 archive = %q, want the vc15 build", seen["7.4.33"])
+		}
+	}
+
+	// Every rung is installable by its exact version, not only the newest.
+	if entry, ok := FindVersion("node", "20.20.2"); !ok || entry.Version != "20.20.2" {
+		t.Errorf("FindVersion cannot name an older Node.js line: %+v", entry)
+	}
+	if _, ok := FindVersion("node", "0.0.1"); ok {
+		t.Error("FindVersion named a version the catalogue does not list")
+	}
+
+	// One update line per kind, whatever the ladder's length.
+	manager, _ := openManager(t, nil)
+	updates, err := manager.Updates()
+	if err != nil {
+		t.Fatalf("updates: %v", err)
+	}
+	if len(updates) != len(counts) {
+		t.Errorf("updates = %d lines, want one per kind (%d)", len(updates), len(counts))
+	}
+}
+
 func TestCheckLatestSurvivesUnreachableVendors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -647,8 +708,13 @@ func TestCheckLatestSurvivesUnreachableVendors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("updates after a failed check: %v", err)
 	}
-	if len(updates) != len(Catalogue()) {
-		t.Errorf("updates = %d entries, want the catalogue's", len(updates))
+	// One line per kind, however many versions that kind lists.
+	kinds := map[string]bool{}
+	for _, entry := range Catalogue() {
+		kinds[entry.Kind] = true
+	}
+	if len(updates) != len(kinds) {
+		t.Errorf("updates = %d entries, want one per kind (%d)", len(updates), len(kinds))
 	}
 	for _, update := range updates {
 		if update.Source != "catalogue" {

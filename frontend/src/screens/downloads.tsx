@@ -157,23 +157,15 @@ export function DownloadsScreen() {
                 </p>
               )}
               <div className="grid gap-3 sm:grid-cols-2">
-                {(installables.data ?? []).map((installable) => {
-                  const update = updateByKind.get(installable.kind);
-                  return (
-                    <InstallCard
-                      key={installable.kind}
-                      installable={installable}
-                      update={update}
-                      onInstall={() =>
-                        install.mutate({
-                          kind: installable.kind,
-                          version: update?.latest ?? installable.version,
-                        })
-                      }
-                      busy={install.isPending}
-                    />
-                  );
-                })}
+                {runtimeGroups(installables.data ?? []).map((group) => (
+                  <RuntimeCard
+                    key={group.kind}
+                    group={group}
+                    update={updateByKind.get(group.kind)}
+                    onInstall={(version) => install.mutate({ kind: group.kind, version })}
+                    busy={install.isPending}
+                  />
+                ))}
                 {!(installables.data ?? []).length && (
                   <p className="text-sm text-muted-foreground">
                     The catalogue has nothing for this machine yet.
@@ -266,31 +258,65 @@ export function DownloadsScreen() {
  * The catalogue is read from the engine; no local cache beyond the query.
  */
 
-function InstallCard({
-  installable,
+/*
+ * The catalogue lists every version of a runtime, so the screen groups it by
+ * kind and shows one card per runtime: the newest version leads, and the older
+ * lines a project may still pin sit under it, each installable on its own.
+ */
+type RuntimeGroup = { kind: string; versions: Installable[] };
+
+function runtimeGroups(entries: Installable[]): RuntimeGroup[] {
+  const groups: RuntimeGroup[] = [];
+  for (const entry of entries) {
+    const group = groups.find((candidate) => candidate.kind === entry.kind);
+    if (group) group.versions.push(entry);
+    else groups.push({ kind: entry.kind, versions: [entry] });
+  }
+  return groups;
+}
+
+const runtimeNames: Record<string, string> = {
+  node: "Node.js",
+  python: "Python",
+  go: "Go",
+  java: "Java",
+  dotnet: ".NET SDK",
+  php: "PHP",
+};
+
+function RuntimeCard({
+  group,
   update,
   onInstall,
   busy,
 }: {
-  installable: Installable;
+  group: RuntimeGroup;
   update?: Update;
-  onInstall: () => void;
+  onInstall: (version: string) => void;
   busy: boolean;
 }) {
-  // The catalogue card is driven by the engine's update check, never by the
-  // job list: a finished job row outlives the folder it installed, so trusting
-  // it would claim a runtime is installed after the folder was deleted outside
-  // Locafy. No update entry yet means the check has not answered.
+  // The card is driven by the engine's update check, never by the job list: a
+  // finished job row outlives the folder it installed, so trusting it would
+  // claim a runtime is installed after the folder was deleted outside Locafy.
+  // No update entry yet means the check has not answered.
   const state = update?.state ?? "checking";
   const outdated = state === "update";
-  const actable = state === "missing" || state === "update";
+  const newest = group.versions[0];
   // The offered version is the newest one known: a vendor check can offer
   // something newer than this Locafy release ships.
-  const offered = update?.latest ?? installable.version;
-  const title = update?.label ?? installable.label;
+  const offered = update?.latest ?? newest.version;
+  const title = update?.label ?? newest.label;
   // The offered version's archive, not the catalogue's: they differ as soon as
   // a vendor check finds something newer.
-  const archive = update?.url || installable.spec.url;
+  const archive = update?.url || newest.spec.url;
+  const installed = update?.versions?.length
+    ? update.versions
+    : update?.installed
+      ? [update.installed]
+      : [];
+  // The offered version leads; the catalogue's own ladder follows, newest
+  // first, without repeating it.
+  const versions = [offered, ...group.versions.map((entry) => entry.version).filter((version) => version !== offered)];
   const badge =
     state === "update"
       ? "Update available"
@@ -301,34 +327,53 @@ function InstallCard({
           : state === "missing"
             ? "Not installed"
             : "Checking…";
-  const label = outdated
-    ? `Update to ${offered}`
-    : state === "missing"
-      ? `Install ${offered}`
-      : state === "checking"
-        ? "Checking…"
-        : "Installed";
   return (
     <Card>
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-sm">{title}</CardTitle>
-          <Badge variant={actable ? "outline" : "secondary"}>{badge}</Badge>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="text-sm">{runtimeNames[group.kind] ?? group.kind}</CardTitle>
+          <Badge variant={state === "update" || state === "missing" ? "outline" : "secondary"}>{badge}</Badge>
         </div>
+        <p className="truncate text-[11px] text-muted-foreground">{title}</p>
       </CardHeader>
       <CardContent className="pt-0">
         <p className="mb-3 truncate font-mono text-[11px] text-muted-foreground" title={archive}>
           {archive}
         </p>
-        <Button size="sm" disabled={busy || !actable} onClick={onInstall}>
-          {label}
-        </Button>
+        <ul className="space-y-1.5">
+          {versions.map((version) => {
+            const isOffered = version === offered;
+            const isInstalled = installed.includes(version);
+            const label =
+              !isOffered && isInstalled
+                ? "Installed"
+                : isOffered && outdated
+                  ? `Update to ${version}`
+                  : isInstalled
+                    ? "Installed"
+                    : `Install ${version}`;
+            return (
+              <li key={version} className="flex items-center gap-2">
+                <span className="font-mono text-xs">{version}</span>
+                {isOffered && <Badge variant="outline">Newest</Badge>}
+                <Button
+                  className="ml-auto"
+                  variant={isOffered && outdated ? "default" : "outline"}
+                  size="sm"
+                  disabled={busy || state === "checking" || isInstalled}
+                  onClick={() => onInstall(version)}
+                >
+                  {label}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
         {outdated && update ? (
           <p className="mt-2 text-[11px] text-muted-foreground">
             {update.installed} is installed at{" "}
-            <span className="break-all font-mono">{update.targetDir}</span>. Updating adds{" "}
-            {offered} beside it; remove the older copy from the history below when it is no longer in
-            use.
+            <span className="break-all font-mono">{update.targetDir}</span>. Updating adds {offered}{" "}
+            beside it; remove the older copy from the history below when it is no longer in use.
           </p>
         ) : null}
       </CardContent>
