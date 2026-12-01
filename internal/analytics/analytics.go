@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"locafy.dev/desktop/internal/history"
 	"locafy.dev/desktop/internal/settings"
 )
 
@@ -178,9 +179,10 @@ func SetRetention(database *sql.DB, days int) error {
 	return err
 }
 
-// Prune deletes recorded actions older than keepDays and reports how many rows
-// it removed. History is bounded on purpose: the table is a local debugging
-// aid, not an archive.
+// Prune deletes recorded actions, machine samples and state transitions older
+// than keepDays and reports how many rows went. History is bounded on purpose:
+// these tables are a local debugging aid, not an archive, and they share one
+// retention preference.
 func Prune(database *sql.DB, keepDays int) (int, error) {
 	if keepDays < 1 {
 		keepDays = DefaultRetentionDays
@@ -195,7 +197,22 @@ func Prune(database *sql.DB, keepDays int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return int(affected), nil
+	sampled, err := history.Prune(database, keepDays)
+	if err != nil {
+		return int(affected), err
+	}
+	return int(affected) + sampled, nil
+}
+
+// UsageSeries returns the machine's hourly averages for the last hours hours.
+func UsageSeries(database *sql.DB, hours int) ([]history.Point, error) {
+	return history.Usage(database, hours)
+}
+
+// StatusChanges returns the newest recorded application and service state
+// transitions.
+func StatusChanges(database *sql.DB, limit int) ([]history.Change, error) {
+	return history.Changes(database, limit)
 }
 
 // ApplyRetention prunes the history to the stored preference. The engine calls

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"locafy.dev/desktop/internal/db"
+	"locafy.dev/desktop/internal/history"
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/process"
 )
@@ -749,34 +750,45 @@ func (s *Supervisor) setStatus(id string, status string, message string, pid *in
 	if s.database == nil {
 		return
 	}
+	var result sql.Result
+	var err error
 	if status == StatusStopping {
 		// Stop records "stopping" after releasing the supervisor lock, so the
 		// run may already have finished; only move a record that still runs,
 		// and never overwrite a terminal state with a stopping one.
-		_, _ = db.ExecRetry(s.database, `UPDATE services SET status = ?, error = ?, pid = ?
+		result, err = db.ExecRetry(s.database, `UPDATE services SET status = ?, error = ?, pid = ?
 			WHERE id = ? AND status IN (?, ?)`,
 			status, message, pid, id, StatusStarting, StatusRunning)
+	} else {
+		// A state that begins or ends a run also resets the health reading, in
+		// the same statement: a separate clear would leave a window in which
+		// the record says stopped and still carries the last run's reading.
+		switch status {
+		case StatusRunning:
+			result, err = db.ExecRetry(s.database, `UPDATE services
+				SET status = ?, error = ?, pid = ?,
+					started_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+					health = '', health_detail = '', health_checked_at = ''
+				WHERE id = ?`, status, message, pid, id)
+		case StatusStopped, StatusError:
+			result, err = db.ExecRetry(s.database, `UPDATE services
+				SET status = ?, error = ?, pid = ?,
+					health = '', health_detail = '', health_checked_at = ''
+				WHERE id = ?`, status, message, pid, id)
+		default:
+			result, err = db.ExecRetry(s.database, `UPDATE services SET status = ?, error = ?, pid = ? WHERE id = ?`,
+				status, message, pid, id)
+		}
+	}
+	if err != nil || result == nil {
 		return
 	}
-	// A state that begins or ends a run also resets the health reading, in the
-	// same statement: a separate clear would leave a window in which the record
-	// says stopped and still carries the last run's reading.
-	switch status {
-	case StatusRunning:
-		_, _ = db.ExecRetry(s.database, `UPDATE services
-			SET status = ?, error = ?, pid = ?,
-				started_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
-				health = '', health_detail = '', health_checked_at = ''
-			WHERE id = ?`, status, message, pid, id)
-	case StatusStopped, StatusError:
-		_, _ = db.ExecRetry(s.database, `UPDATE services
-			SET status = ?, error = ?, pid = ?,
-				health = '', health_detail = '', health_checked_at = ''
-			WHERE id = ?`, status, message, pid, id)
-	default:
-		_, _ = db.ExecRetry(s.database, `UPDATE services SET status = ?, error = ?, pid = ? WHERE id = ?`,
-			status, message, pid, id)
+	// Only a transition that actually moved the record belongs in the history: a
+	// "stopping" write against a run that already finished is not one.
+	if affected, affectedErr := result.RowsAffected(); affectedErr == nil && affected == 0 {
+		return
 	}
+	history.RecordService(s.database, id, status)
 }
 
 func (s *Supervisor) setHealth(id string, pid int, health string, detail string) bool {

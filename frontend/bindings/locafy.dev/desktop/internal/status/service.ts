@@ -12,6 +12,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as monitor$0 from "../monitor/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
@@ -92,4 +96,12 @@ export function SetNotificationPreferences(prefs: $models.NotificationPreference
  */
 export function UnreadNotifications(): $CancellablePromise<number> {
     return $Call.ByID(1721681134);
+}
+
+/**
+ * Usage returns the latest machine reading. The engine's history sampler reads
+ * it, so the machine is measured once rather than once per consumer.
+ */
+export function Usage(): $CancellablePromise<monitor$0.Snapshot> {
+    return $Call.ByID(69221408);
 }

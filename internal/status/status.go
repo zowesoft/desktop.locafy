@@ -191,6 +191,12 @@ func (s *Service) Close() {
 	s.resources.Close()
 }
 
+// Usage returns the latest machine reading. The engine's history sampler reads
+// it, so the machine is measured once rather than once per consumer.
+func (s *Service) Usage() monitor.Snapshot {
+	return s.resources.Snapshot()
+}
+
 // dataVolumePath is the directory whose volume the disk reading describes: the
 // drive holding the engine's data, which is the one Locafy fills.
 func dataVolumePath() string {

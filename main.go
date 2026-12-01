@@ -22,6 +22,7 @@ import (
 	"locafy.dev/desktop/internal/dialogs"
 	"locafy.dev/desktop/internal/downloads"
 	"locafy.dev/desktop/internal/environment"
+	"locafy.dev/desktop/internal/history"
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/machine"
 	"locafy.dev/desktop/internal/network"
@@ -96,6 +97,16 @@ func run() error {
 	var window *application.WebviewWindow
 
 	statusService := status.NewService(database, startedAt)
+	// The machine is sampled once a minute into the bounded history the
+	// analytics screen reads; the sampler also prunes it hourly.
+	historySampler := history.NewSampler(database, statusService.Usage, func() int {
+		days, err := analytics.Retention(database)
+		if err != nil {
+			return analytics.DefaultRetentionDays
+		}
+		return days
+	})
+	defer historySampler.Close()
 	servicesService := services.NewService(database)
 	appsService := applications.NewService(database, services.SupervisorOf(servicesService))
 	logStore := logs.NewStore(database, logs.DefaultCapacity)

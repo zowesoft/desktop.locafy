@@ -38,6 +38,7 @@ rewrite.
 | [ADR-0023](ADR-0023-local-https-certificates.md) | Local HTTPS from a Locafy-generated CA on loopback, with trust and hosts-file steps kept explicit and reversible; mkcert is not adopted | Proposed |
 | [ADR-0024](ADR-0024-platform-pty.md) | The integrated terminal runs one engine-owned PTY per tab: ConPTY on Windows, a Unix pty on macOS/Linux, behind one in-repo interface; no transcript is logged or stored | Proposed |
 | [ADR-0025](ADR-0025-environment-variables-and-precedence.md) | Environment variables have project and application scopes; machine → project → application → Locafy's own values, injected at start, never written to project files | Proposed |
+| [ADR-0026](ADR-0026-usage-and-status-history.md) | One machine sample a minute and one row per application/service state change, sharing the analytics retention, with no free text | Proposed |
 | — | Desktop stack selections made in the PRD (Wails v3, Go, React/TS, SQLite) are recorded there and considered approved baseline. | — |
 
 ## Decisions pending (do not guess — PRD section 23)

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as AnalyticsService from "../../bindings/locafy.dev/desktop/internal/analytics/service";
 import type { Event, Trend } from "../../bindings/locafy.dev/desktop/internal/analytics/models";
+import type { Change, Point } from "../../bindings/locafy.dev/desktop/internal/history/models";
 import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
 import type { Application } from "../../bindings/locafy.dev/desktop/internal/applications/models";
 import * as ProjectsService from "../../bindings/locafy.dev/desktop/internal/projects/service";
@@ -18,6 +19,8 @@ vi.mock("../../bindings/locafy.dev/desktop/internal/analytics/service", () => ({
   Retention: vi.fn(),
   SetRetention: vi.fn(),
   Recent: vi.fn(),
+  Usage: vi.fn(),
+  StatusHistory: vi.fn(),
 }));
 
 vi.mock("../../bindings/locafy.dev/desktop/internal/applications/service", () => ({
@@ -118,6 +121,25 @@ const event = (overrides: Partial<Event> = {}) => ({
   ...overrides,
 });
 
+const point = (overrides: Partial<Point> = {}): Point => ({
+  at: "2026-11-30T09:00:00Z",
+  cpuPercent: 20,
+  memoryPercent: 40,
+  diskPercent: 30,
+  ...overrides,
+});
+
+const change = (overrides: Partial<Change> = {}): Change => ({
+  id: "c1",
+  kind: "application",
+  scopeId: "app-1",
+  projectId: "p1",
+  name: "web",
+  status: "running",
+  at: new Date().toISOString(),
+  ...overrides,
+});
+
 function renderAnalytics() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(
@@ -144,6 +166,13 @@ beforeEach(() => {
   vi.mocked(StatusService.Health).mockResolvedValue(health());
   vi.mocked(AnalyticsService.Recent).mockReset();
   vi.mocked(AnalyticsService.Recent).mockResolvedValue([event()]);
+  vi.mocked(AnalyticsService.Usage).mockReset();
+  vi.mocked(AnalyticsService.Usage).mockResolvedValue([
+    point({ at: "2026-11-30T08:00:00Z", cpuPercent: 10, memoryPercent: 35 }),
+    point({ at: "2026-11-30T09:00:00Z", cpuPercent: 25, memoryPercent: 45 }),
+  ]);
+  vi.mocked(AnalyticsService.StatusHistory).mockReset();
+  vi.mocked(AnalyticsService.StatusHistory).mockResolvedValue([change()]);
 });
 
 describe("AnalyticsScreen", () => {
@@ -153,7 +182,9 @@ describe("AnalyticsScreen", () => {
     expect(await screen.findByText("Resource usage — this machine")).toBeInTheDocument();
     expect(await screen.findByText("24")).toBeInTheDocument();
     expect(screen.getAllByText("Machine-wide").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("no trend yet")).toHaveLength(3);
+    // Two samples are drawn as a trend line, not the empty placeholder.
+    expect(screen.queryAllByText("no trend yet")).toHaveLength(0);
+    expect(AnalyticsService.Usage).toHaveBeenCalledWith(24);
 
     expect(await screen.findByText("Project status — now")).toBeInTheDocument();
     expect(await screen.findByText("Etugora")).toBeInTheDocument();
@@ -162,6 +193,10 @@ describe("AnalyticsScreen", () => {
     expect(await screen.findByText("Activity timeline — today")).toBeInTheDocument();
     expect((await screen.findAllByText("Project started")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/— started web/)).toBeInTheDocument();
+
+    expect(await screen.findByText("Status history — last 50 changes")).toBeInTheDocument();
+    expect(await screen.findByText(/— running/)).toBeInTheDocument();
+    expect(screen.getByText("application")).toBeInTheDocument();
   });
 
   it("adds the recorded actions trend and the action mix", async () => {
@@ -191,11 +226,17 @@ describe("AnalyticsScreen", () => {
       trend({ days: [{ day: "2026-11-26", count: 0 }], actions: [], total: 0 }),
     );
     vi.mocked(AnalyticsService.Recent).mockResolvedValue([]);
+    vi.mocked(AnalyticsService.Usage).mockResolvedValue([]);
+    vi.mocked(AnalyticsService.StatusHistory).mockResolvedValue([]);
 
     renderAnalytics();
 
     expect(await screen.findByText(/Nothing has been recorded in this window yet/)).toBeInTheDocument();
     expect(screen.getByText("No actions recorded in this window.")).toBeInTheDocument();
     expect(screen.getByText("Nothing has been recorded today yet.")).toBeInTheDocument();
+    expect(screen.getAllByText("no trend yet")).toHaveLength(3);
+    expect(
+      screen.getByText(/No application or service has changed state yet/),
+    ).toBeInTheDocument();
   });
 });

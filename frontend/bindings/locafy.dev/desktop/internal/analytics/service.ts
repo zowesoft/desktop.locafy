@@ -12,6 +12,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as history$0 from "../history/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
@@ -36,8 +40,22 @@ export function SetRetention(days: number): $CancellablePromise<void> {
 }
 
 /**
+ * StatusHistory returns the newest application and service state transitions.
+ */
+export function StatusHistory(limit: number): $CancellablePromise<history$0.Change[] | null> {
+    return $Call.ByID(990703723, limit);
+}
+
+/**
  * Trend returns the machine-wide activity history for the last days days.
  */
 export function Trend(days: number): $CancellablePromise<$models.Trend> {
     return $Call.ByID(249140558, days);
+}
+
+/**
+ * Usage returns the machine's hourly averages for the last hours hours.
+ */
+export function Usage(hours: number): $CancellablePromise<history$0.Point[] | null> {
+    return $Call.ByID(227580062, hours);
 }

@@ -4,6 +4,7 @@ import { Clock, Cpu, HardDrive, Info, MemoryStick, TrendingUp } from "lucide-rea
 
 import * as AnalyticsService from "../../bindings/locafy.dev/desktop/internal/analytics/service";
 import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
+import type { Change, Point } from "../../bindings/locafy.dev/desktop/internal/history/models";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useProjectLifecycles } from "@/lib/lifecycle-query";
@@ -14,6 +15,8 @@ import { cn } from "@/lib/utils";
 const analyticsKey = (days: number) => ["analytics", "trend", days] as const;
 const retentionKey = ["analytics", "retention"] as const;
 const windows = [7, 30, 90] as const;
+const usageKey = ["analytics", "usage", 24] as const;
+const statusHistoryKey = ["analytics", "status-history"] as const;
 const retentionChoices = [30, 90, 180, 365];
 
 function gigabytes(bytes: number): string {
@@ -140,6 +143,19 @@ export function AnalyticsScreen() {
     queryFn: () => AnalyticsService.Trend(days),
     refetchInterval: 30_000,
   });
+  const usage = useQuery({
+    queryKey: usageKey,
+    queryFn: () => AnalyticsService.Usage(24),
+    refetchInterval: 60_000,
+  });
+  const points: Point[] = usage.data ?? [];
+  const series = (field: "cpuPercent" | "memoryPercent" | "diskPercent") =>
+    points.map((point) => point[field]);
+  const history = useQuery({
+    queryKey: statusHistoryKey,
+    queryFn: async () => (await AnalyticsService.StatusHistory(50)) ?? [],
+    refetchInterval: 30_000,
+  });
   const retention = useQuery({
     queryKey: retentionKey,
     queryFn: () => AnalyticsService.Retention(),
@@ -236,6 +252,7 @@ export function AnalyticsScreen() {
               unit="%"
               icon={Cpu}
               color="text-primary"
+              sparkline={series("cpuPercent")}
               scope="Machine-wide"
             />
             <ResourceCard
@@ -245,6 +262,7 @@ export function AnalyticsScreen() {
               unit="GB"
               icon={MemoryStick}
               color="text-blue-400"
+              sparkline={series("memoryPercent")}
               scope="Machine-wide"
             />
             <ResourceCard
@@ -254,11 +272,13 @@ export function AnalyticsScreen() {
               unit="GB"
               icon={HardDrive}
               color="text-amber-400"
+              sparkline={series("diskPercent")}
               scope="Machine-wide"
             />
           </div>
           <p className="text-[0.7rem] text-muted-foreground">
-            These are the current reading; resource history is not stored, so no trend line is drawn.
+            The large number is the current reading; the line beside it is one sample a minute,
+            averaged per hour over the last 24 hours and kept for the retention window below.
           </p>
         </section>
 
@@ -432,9 +452,53 @@ export function AnalyticsScreen() {
             </table>
           </div>
           <p className="text-[0.7rem] text-muted-foreground">
-            This is the state right now. Status changes are not stored yet, so the table cannot show a
-            history of restarts or failures.
+            This is the state right now; every transition that moved a record is written to the history
+            below.
           </p>
+        </section>
+
+        {/* Status history */}
+        <section className="space-y-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Status history — last 50 changes
+          </h2>
+          <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+            {history.isPending ? (
+              <p className="px-4 py-6 text-xs text-muted-foreground">Reading the history…</p>
+            ) : history.error ? (
+              <p role="alert" className="px-4 py-6 text-xs text-destructive">
+                Could not read the status history: {String(history.error)}
+              </p>
+            ) : (history.data ?? []).length === 0 ? (
+              <p className="px-4 py-6 text-xs text-muted-foreground">
+                No application or service has changed state yet. Starting one records the first entries.
+              </p>
+            ) : (
+              (history.data ?? []).map((change: Change) => (
+                <div key={change.id} className="flex items-start gap-3 px-4 py-2.5">
+                  <span className="mt-0.5 w-10 shrink-0 font-mono text-xs text-muted-foreground/70">
+                    {clockTime(change.at)}
+                  </span>
+                  <span className="flex-1 text-xs">
+                    {change.name}
+                    <span
+                      className={cn(
+                        "text-muted-foreground",
+                        change.status === "error" && "text-destructive",
+                        change.status === "running" && "text-success",
+                      )}
+                    >
+                      {" — "}
+                      {change.status}
+                    </span>
+                  </span>
+                  <Badge variant="outline" className="shrink-0 text-xs font-normal capitalize">
+                    {change.kind}
+                  </Badge>
+                </div>
+              ))
+            )}
+          </div>
         </section>
 
         {/* Activity timeline */}

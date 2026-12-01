@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"locafy.dev/desktop/internal/environment"
+	"locafy.dev/desktop/internal/history"
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/process"
@@ -660,18 +661,28 @@ func (s *Supervisor) update(id string, status string, exitCode *int, message str
 	if exitCode != nil {
 		code = *exitCode
 	}
+	var result sql.Result
 	if starting {
-		_, _ = s.database.Exec(`UPDATE applications
+		result, _ = s.database.Exec(`UPDATE applications
 			SET status = ?, exit_code = NULL, error = '', port_conflict = '',
 				health = '', health_detail = '', health_checked_at = '',
 				started_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
 			WHERE id = ?`, status, id)
+	} else {
+		result, _ = s.database.Exec(`UPDATE applications
+			SET status = ?, exit_code = ?, error = ?,
+				health = '', health_detail = '', health_checked_at = ''
+			WHERE id = ?`, status, code, message, id)
+	}
+	if result == nil {
 		return
 	}
-	_, _ = s.database.Exec(`UPDATE applications
-		SET status = ?, exit_code = ?, error = ?,
-			health = '', health_detail = '', health_checked_at = ''
-		WHERE id = ?`, status, code, message, id)
+	// The transition is only history if it moved the record; a duplicate write
+	// of the state it already has is not something the operator did.
+	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+		return
+	}
+	history.RecordApplication(s.database, id, status)
 }
 
 func (s *Supervisor) emitState(id string, status string, exitCode *int, message string) {
