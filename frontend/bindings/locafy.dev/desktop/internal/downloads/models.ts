@@ -76,6 +76,13 @@ export interface Spec {
      * contents in, removed as it is unpacked.
      */
     "strip": number;
+
+    /**
+     * ChecksumURL is the vendor's published checksum list, one entry per line
+     * as "<sha256>  <file name>". Empty means the vendor publishes none for
+     * this kind, so the archive is unpacked unverified.
+     */
+    "checksumUrl": string;
 }
 
 /**

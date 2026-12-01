@@ -61,5 +61,23 @@ Adding PHP, Python or Go is a catalogue entry, not code.
   without any registration step, and the picker prefers it.
 - A machine's own runtimes remain first-class; Locafy prefers its managed
   copies but never hides or refuses the machine's.
-- Checksum-pinned catalogue entries are a follow-up; the job record keeps
-  the archive it downloaded only long enough to unpack it.
+- The job record keeps the archive it downloaded only long enough to unpack
+  it; nothing is cached between installs.
+
+## Update 2026-11-30 — vendor checksums and a periodic check
+
+The follow-up above is partly delivered. A spec may now carry a `ChecksumURL`,
+the vendor's published list of `<sha256>  <file name>` lines. When it does, the
+downloaded archive is hashed before it is unpacked and a mismatch, an
+unreadable list or a list that does not name the archive refuses the install;
+when it does not, the archive is unpacked unverified and nothing claims
+otherwise. Node.js entries carry `https://nodejs.org/dist/v<version>/SHASUMS256.txt`,
+which was read live on 2026-11-30 and does name `node-v26.13.1-win-x64.zip`.
+Python, Go, Java, .NET and PHP still have no list wired in: their vendors
+publish digests in forms not yet implemented (an API field, a `.sha256` sibling,
+a release asset digest), so those entries remain unverified rather than
+pretending a check happened.
+
+The engine also re-checks the vendors every six hours (`downloads.RefreshInterval`),
+so the update cards no longer depend on someone opening the screen and a vendor
+that was unreachable at startup is retried on its own.

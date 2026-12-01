@@ -174,6 +174,9 @@ func (m *Manager) run(ctx context.Context, job Job) {
 		}
 		defer cleanup()
 
+		if err := verifyChecksum(m.client, archive, spec); err != nil {
+			return err
+		}
 		if err := unpack(archive, spec, job.TargetDir); err != nil {
 			return err
 		}

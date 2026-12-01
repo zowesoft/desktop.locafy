@@ -38,6 +38,7 @@ const installable: Installable = {
     format: "zip",
     mustContain: "node.exe",
     strip: 1,
+    checksumUrl: "https://nodejs.org/dist/v22.14.0/SHASUMS256.txt",
   },
 };
 

@@ -24,6 +24,10 @@ type Spec struct {
 	// Strip is the number of leading root folders the archive wraps its
 	// contents in, removed as it is unpacked.
 	Strip int `json:"strip"`
+	// ChecksumURL is the vendor's published checksum list, one entry per line
+	// as "<sha256>  <file name>". Empty means the vendor publishes none for
+	// this kind, so the archive is unpacked unverified.
+	ChecksumURL string `json:"checksumUrl"`
 }
 
 // Installable is one runtime Locafy can install for its kind and this
@@ -54,31 +58,38 @@ func entry(kind string, label string, version string, spec Spec, ok bool) []Inst
 // everything in a single root folder.
 func nodeSpec(version string) (Spec, bool) {
 	base := "https://nodejs.org/dist/v" + version + "/node-v" + version
+	// nodejs.org publishes one list for every archive of the release.
+	sums := "https://nodejs.org/dist/v" + version + "/SHASUMS256.txt"
 	specs := map[string]Spec{
 		"windows/amd64": {
 			Kind: "node", Version: version,
 			URL: base + "-win-x64.zip", Format: "zip",
 			MustContain: "node.exe", Strip: 1,
+			ChecksumURL: sums,
 		},
 		"darwin/arm64": {
 			Kind: "node", Version: version,
 			URL: base + "-darwin-arm64.tar.gz", Format: "targz",
 			MustContain: "bin/node", Strip: 1,
+			ChecksumURL: sums,
 		},
 		"darwin/amd64": {
 			Kind: "node", Version: version,
 			URL: base + "-darwin-x64.tar.gz", Format: "targz",
 			MustContain: "bin/node", Strip: 1,
+			ChecksumURL: sums,
 		},
 		"linux/amd64": {
 			Kind: "node", Version: version,
 			URL: base + "-linux-x64.tar.gz", Format: "targz",
 			MustContain: "bin/node", Strip: 1,
+			ChecksumURL: sums,
 		},
 		"linux/arm64": {
 			Kind: "node", Version: version,
 			URL: base + "-linux-arm64.tar.gz", Format: "targz",
 			MustContain: "bin/node", Strip: 1,
+			ChecksumURL: sums,
 		},
 	}
 	spec, ok := specs[platform()]

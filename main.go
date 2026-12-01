@@ -124,7 +124,7 @@ func run() error {
 	environmentService := environment.NewService(database)
 	scaffoldService := scaffold.NewService(database)
 	runtimesService := runtimes.NewService()
-	downloadsService := downloads.NewService(downloads.NewManager(
+	downloadsManager := downloads.NewManager(
 		database,
 		tools.ManagedRoot(),
 		func(name string, data any) {
@@ -132,7 +132,20 @@ func run() error {
 				app.Event.Emit(name, data)
 			}
 		},
-	))
+	)
+	downloadsService := downloads.NewService(downloadsManager)
+	// The vendors are re-read on a timer so a screen visit does not have to make
+	// the process wait on the network, and a vendor that failed at startup is
+	// retried without one.
+	stopVendorRefresh := downloads.StartRefresh(downloads.RefreshInterval, func() error {
+		check, err := downloadsService.CheckLatest()
+		if err != nil {
+			return err
+		}
+		slog.Info("vendor check refreshed", "checked", check.Checked, "failed", check.Failed)
+		return nil
+	})
+	defer stopVendorRefresh()
 
 	app := application.New(application.Options{
 		Name:        "Locafy",
