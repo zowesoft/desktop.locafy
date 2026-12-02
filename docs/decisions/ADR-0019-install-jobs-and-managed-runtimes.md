@@ -97,3 +97,32 @@ vendor-found version at the top of its kind.
 `Updates` therefore reports one line per kind, with `versions` listing every
 managed copy on disk so the screen can mark each ladder entry; the newest copy
 still decides whether an update is offered.
+
+## Update 2026-12-02 — every kind is verified before it is unpacked
+
+The 2026-11-30 note left five vendors unverified because their digests are not
+published as a `<sha256>  <file>` list. Each one does publish a digest, just in
+a different shape, so a spec now names both the document's format and its
+algorithm:
+
+| Kind | Document | Format | Digest |
+| --- | --- | --- | --- |
+| Node.js | `nodejs.org/dist/v<version>/SHASUMS256.txt` | list | sha256 |
+| Python | `…/python-build-standalone/releases/download/<tag>/SHA256SUMS` | list | sha256 |
+| Go | `go.dev/dl/?mode=json&include=all` | release index, matched by file name | sha256 |
+| Java | Temurin's `<archive>.sha256.txt` beside each archive | list | sha256 |
+| .NET | Microsoft's `<archive>.sha512` beside each archive | digest only | sha512 |
+| PHP | `downloads.php.net/~windows/releases/sha256sum.txt` | list (`*name` entries) | sha256 |
+
+The rule is unchanged and now applies to every entry, including the older
+rungs a project may still pin: a mismatch, an unreadable or empty document, or
+a document that does not name the archive refuses the install with the reason
+in the job row. `.sha512` is the first algorithm other than sha256, so the
+hash function is chosen per spec. Go is the one that costs a download of its
+own: go.dev serves no per-file checksum, so the release index (about 2 MB) is
+read and searched by file name, inside the same bounded window.
+
+Verified live on 2026-12-02: the digest resolved for a pinned version of every
+kind (Node.js 26.14.0, Python 3.13.1, Go 1.27.4, Java 25.0.5.1, .NET 11.0.100,
+PHP 7.4.33), and PHP 7.4.33 (26,132,214 bytes) plus Python 3.9.21 were
+downloaded and hashed against the vendor's own value.

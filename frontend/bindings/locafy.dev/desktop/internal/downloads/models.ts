@@ -78,11 +78,23 @@ export interface Spec {
     "strip": number;
 
     /**
-     * ChecksumURL is the vendor's published checksum list, one entry per line
-     * as "<sha256>  <file name>". Empty means the vendor publishes none for
-     * this kind, so the archive is unpacked unverified.
+     * ChecksumURL is the vendor's published checksum document, read for the
+     * archive's own file name. Empty means the vendor publishes none for this
+     * kind, so the archive is unpacked unverified.
      */
     "checksumUrl": string;
+
+    /**
+     * ChecksumFormat says how that document is shaped: ChecksumList (the
+     * default), ChecksumDigest or ChecksumGoIndex.
+     */
+    "checksumFormat"?: string;
+
+    /**
+     * ChecksumHash is the algorithm the digest uses: HashSHA256 (the default)
+     * or HashSHA512.
+     */
+    "checksumHash"?: string;
 }
 
 /**

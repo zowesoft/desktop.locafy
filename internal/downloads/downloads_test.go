@@ -320,6 +320,18 @@ func TestCatalogueEntriesAreInstallable(t *testing.T) {
 		if entry.Spec.MustContain == "" {
 			t.Errorf("%s does not say what proves the unpack", entry.Kind)
 		}
+		// Every archive Locafy downloads is verified against the vendor's own
+		// publication before it is unpacked, so no version on a ladder is
+		// trusted just because it came from the catalogue.
+		if entry.Spec.ChecksumURL == "" {
+			t.Errorf("%s %s has no vendor checksum", entry.Kind, entry.Version)
+		}
+		if format := entry.Spec.ChecksumFormat; format != "" && format != ChecksumList && format != ChecksumDigest && format != ChecksumGoIndex {
+			t.Errorf("%s has an unknown checksum format %q", entry.Kind, format)
+		}
+		if algorithm := entry.Spec.ChecksumHash; algorithm != "" && algorithm != HashSHA256 && algorithm != HashSHA512 {
+			t.Errorf("%s has an unknown checksum algorithm %q", entry.Kind, algorithm)
+		}
 		// Find names the newest version of the kind, wherever the entry
 		// sits on the ladder.
 		if found, ok := Find(entry.Kind); !ok || tools.CompareVersions(found.Version, entry.Version) < 0 {

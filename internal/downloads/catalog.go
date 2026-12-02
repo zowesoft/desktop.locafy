@@ -24,10 +24,32 @@ type Spec struct {
 	// Strip is the number of leading root folders the archive wraps its
 	// contents in, removed as it is unpacked.
 	Strip int `json:"strip"`
-	// ChecksumURL is the vendor's published checksum list, one entry per line
-	// as "<sha256>  <file name>". Empty means the vendor publishes none for
-	// this kind, so the archive is unpacked unverified.
+	// ChecksumURL is the vendor's published checksum document, read for the
+	// archive's own file name. Empty means the vendor publishes none for this
+	// kind, so the archive is unpacked unverified.
 	ChecksumURL string `json:"checksumUrl"`
+	// ChecksumFormat says how that document is shaped: ChecksumList (the
+	// default), ChecksumDigest or ChecksumGoIndex.
+	ChecksumFormat string `json:"checksumFormat,omitempty"`
+	// ChecksumHash is the algorithm the digest uses: HashSHA256 (the default)
+	// or HashSHA512.
+	ChecksumHash string `json:"checksumHash,omitempty"`
+}
+
+// checksumFormat is the spec's format, defaulting to a name-per-line list.
+func (s Spec) checksumFormat() string {
+	if strings.TrimSpace(s.ChecksumFormat) == "" {
+		return ChecksumList
+	}
+	return s.ChecksumFormat
+}
+
+// checksumHash is the spec's digest algorithm, defaulting to sha256.
+func (s Spec) checksumHash() string {
+	if strings.TrimSpace(s.ChecksumHash) == "" {
+		return HashSHA256
+	}
+	return s.ChecksumHash
 }
 
 // Installable is one runtime Locafy can install for its kind and this
@@ -163,6 +185,10 @@ func javaSpec(major string, releaseName string) (Spec, bool) {
 		},
 	}
 	spec, ok := specs[platform()]
+	if ok {
+		// Temurin publishes one <archive>.sha256.txt beside each archive.
+		spec.ChecksumURL = spec.URL + ".sha256.txt"
+	}
 	return spec, ok
 }
 
@@ -205,6 +231,10 @@ func pythonSpec(version string, release string) (Spec, bool) {
 		Format:      "targz",
 		MustContain: mustContain,
 		Strip:       1,
+		// Each release publishes one sums file naming every asset, keyed by
+		// the asset name that carries both the version and the release tag.
+		ChecksumURL: "https://github.com/astral-sh/python-build-standalone/releases/download/" +
+			release + "/SHA256SUMS",
 	}, true
 }
 
@@ -245,6 +275,12 @@ func goSpec(version string) (Spec, bool) {
 		},
 	}
 	spec, ok := specs[platform()]
+	if ok {
+		// go.dev serves no checksum list: every archive's sha256 is in the
+		// release index, which names the file including its version.
+		spec.ChecksumURL = "https://go.dev/dl/?mode=json&include=all"
+		spec.ChecksumFormat = ChecksumGoIndex
+	}
 	return spec, ok
 }
 
@@ -286,6 +322,13 @@ func dotnetSpec(version string) (Spec, bool) {
 		},
 	}
 	spec, ok := specs[platform()]
+	if ok {
+		// Microsoft publishes one digest-only document beside each SDK
+		// archive, hashed with SHA-512.
+		spec.ChecksumURL = spec.URL + ".sha512"
+		spec.ChecksumFormat = ChecksumDigest
+		spec.ChecksumHash = HashSHA512
+	}
 	return spec, ok
 }
 
@@ -317,6 +360,9 @@ func phpSpec(version string) (Spec, bool) {
 		Kind: "php", Version: version,
 		URL:    "https://downloads.php.net/~windows/releases/php-" + version + "-nts-Win32-" + vs + "-x64.zip",
 		Format: "zip", MustContain: "php.exe", Strip: 0,
+		// php.net keeps every Windows release in one sums file, so an old
+		// pinned line is verified the same way as the current one.
+		ChecksumURL: "https://downloads.php.net/~windows/releases/sha256sum.txt",
 	}, true
 }
 
