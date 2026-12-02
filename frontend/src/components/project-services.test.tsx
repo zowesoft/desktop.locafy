@@ -11,6 +11,7 @@ vi.mock("../../bindings/locafy.dev/desktop/internal/services/service", () => ({
   List: vi.fn(),
   Catalogue: vi.fn(),
   Create: vi.fn(),
+  InstallEngine: vi.fn(),
   Start: vi.fn(),
   Stop: vi.fn(),
   Restart: vi.fn(),
@@ -82,6 +83,7 @@ beforeEach(() => {
   vi.mocked(ServicesService.Catalogue).mockResolvedValue([template()]);
   vi.mocked(ServicesService.Create).mockReset();
   vi.mocked(ServicesService.Create).mockResolvedValue(service({ Status: "stopped", Health: "" }));
+  vi.mocked(ServicesService.InstallEngine).mockReset();
   vi.mocked(ServicesService.Start).mockReset();
   vi.mocked(ServicesService.Start).mockResolvedValue(service());
   vi.mocked(ServicesService.Stop).mockReset();
@@ -98,6 +100,38 @@ beforeEach(() => {
 });
 
 describe("ProjectServices", () => {
+  it("installs an engine Locafy can manage, then offers it", async () => {
+    const user = userEvent.setup();
+    const missing = template({
+      Engine: "mailpit",
+      Name: "Mailpit",
+      Summary: "SMTP capture server with a web inbox and API.",
+      DefaultPort: 1025,
+      DefaultHTTPPort: 8025,
+      Version: "",
+      Available: false,
+      Location: "",
+      Detail: "Mailpit is not installed on this machine, so a service cannot run yet.",
+    });
+    vi.mocked(ServicesService.Catalogue)
+      .mockResolvedValueOnce([missing])
+      .mockResolvedValue([{ ...missing, Version: "1.34.1", Available: true }]);
+    vi.mocked(ServicesService.InstallEngine).mockResolvedValue({
+      ...missing,
+      Version: "1.34.1",
+      Available: true,
+      Location: "C:\\Users\\me\\AppData\\Roaming\\Locafy\\engines\\mailpit\\1.34.1\\mailpit.exe",
+      Detail: "",
+    });
+
+    renderServices();
+    await user.click(await screen.findByRole("button", { name: "Add service" }));
+    await user.click(await screen.findByRole("button", { name: "Install Mailpit" }));
+
+    expect(ServicesService.InstallEngine).toHaveBeenCalledWith("mailpit");
+    expect(await screen.findByText("Mailpit 1.34.1")).toBeInTheDocument();
+  });
+
   it("lists a service with its engine, port and live health", async () => {
     vi.mocked(ServicesService.List).mockResolvedValue([service()]);
 

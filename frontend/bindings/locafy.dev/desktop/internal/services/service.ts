@@ -32,6 +32,14 @@ export function Create(projectID: string, input: $models.CreateInput): $Cancella
 }
 
 /**
+ * InstallEngine downloads a service engine into Locafy's own engines folder,
+ * so a machine that has never had it keeps a copy Locafy can run without PATH.
+ */
+export function InstallEngine(engine: string): $CancellablePromise<$models.Template> {
+    return $Call.ByID(1882839504, engine);
+}
+
+/**
  * List returns a project's services.
  */
 export function List(projectID: string): $CancellablePromise<$models.Instance[] | null> {

@@ -41,6 +41,12 @@ func (s *Service) Catalogue() []Template {
 	return Catalogue()
 }
 
+// InstallEngine downloads a service engine into Locafy's own engines folder,
+// so a machine that has never had it keeps a copy Locafy can run without PATH.
+func (s *Service) InstallEngine(engine string) (Template, error) {
+	return InstallEngine(engine)
+}
+
 // List returns a project's services.
 func (s *Service) List(projectID string) ([]Instance, error) {
 	return List(s.database, projectID)

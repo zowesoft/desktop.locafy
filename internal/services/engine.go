@@ -101,7 +101,14 @@ func discoverMailpit() (binaries, error) {
 		}
 		version, err := mailpitVersion(server)
 		if err != nil {
-			continue
+			// A binary Locafy has just unpacked can be held by a virus scanner
+			// on its first run and miss the probe. The copy is still there and
+			// runnable, so it is offered with the version its folder names
+			// rather than reported as not installed at all.
+			version = ""
+			if name := filepath.Base(directory); versionFolder.MatchString(name) {
+				version = name
+			}
 		}
 		return binaries{engine: EngineMailpit, server: server, version: version, location: directory}, nil
 	}
@@ -110,6 +117,8 @@ func discoverMailpit() (binaries, error) {
 
 // mailpitDirectories returns the folders that may hold the Mailpit binary:
 // PATH, the platform's usual install locations, and Locafy's managed engines.
+// The managed copies come last, because a copy the operator installed on PATH
+// is still preferred over one Locafy unpacked.
 func mailpitDirectories() []string {
 	var directories []string
 	if path, err := exec.LookPath(executable("mailpit")); err == nil {
@@ -130,8 +139,10 @@ func mailpitDirectories() []string {
 			"/opt/local/bin",
 		)
 	}
-	if root, err := DataRoot(); err == nil {
-		patterns = append(patterns, filepath.Join(filepath.Dir(root), "engines", "mailpit", "*"))
+	// Locafy's own installs come from the engines folder, so a machine that has
+	// never had Mailpit keeps working after one install.
+	if root, err := enginesRoot(); err == nil {
+		patterns = append(patterns, filepath.Join(root, EngineMailpit, "*"))
 	}
 	return expandDirectories(directories, patterns)
 }
@@ -370,6 +381,10 @@ var postgresVersionPattern = regexp.MustCompile(`\(PostgreSQL\)\s+([0-9][0-9.]*)
 // mysqlVersionPattern reads the version from `mysqld --version`, whose output is
 // "… Ver 8.0.30 for Win64 on x86_64 (MySQL Community Server - GPL)".
 var mysqlVersionPattern = regexp.MustCompile(`Ver\s+([0-9][0-9.]*)`)
+
+// versionFolder matches a folder named after a version, which is how Locafy
+// stores the engines it unpacks.
+var versionFolder = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*$`)
 
 // mailpitVersionPattern reads "mailpit v1.34.0" from the version probe.
 var mailpitVersionPattern = regexp.MustCompile(`v([0-9][0-9.]*)`)

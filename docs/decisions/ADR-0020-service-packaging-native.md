@@ -285,6 +285,12 @@ evidence is in `docs/FEATURES.md`.
 - The object storage engine. MinIO is out under the admission rule above; Garage and SeaweedFS remain candidates, unevaluated.
 - Shared versus isolated tenancy defaults for services that support tenancy
   (ADR-0008); the delivered slice is isolated-only.
-- Where engine binaries come from for the managed case (download jobs are
-  DESK-DL-001's machinery; the slice discovers installed engines and reports a
-  missing one).
+- Where engine binaries come from for the managed case. Partly settled on
+  2026-12-02 for Mailpit: the engine is downloaded from its own GitHub release
+  into `<data home>/Locafy/engines/mailpit/<version>` and verified against the
+  sha256 GitHub publishes for the asset before it is unpacked, so the engine is
+  available on a machine that has never had it. Runtimes keep their own
+  installer and job history (DESK-DL-001); an engine install is a single
+  machine-level copy, not a per-project job, and it is not yet shown in the
+  Downloads history. Whether every admitted engine should be installable this
+  way, and whether those installs join the job list, is still open.

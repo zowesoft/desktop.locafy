@@ -263,6 +263,13 @@ func (m *Manager) download(ctx context.Context, id string, spec Spec) (string, f
 	return path, func() { os.Remove(path) }, nil
 }
 
+// ExtractArchive unpacks a downloaded archive into target, stripping strip
+// leading folders. It is the same unpack the runtime installer uses, exposed so
+// the other managed components (service engines) unpack archives one way.
+func ExtractArchive(archive string, format string, strip int, target string) error {
+	return unpack(archive, Spec{Format: format, Strip: strip}, target)
+}
+
 // unpack verifies the archive's shape and unpacks it into target, refusing a
 // member that would escape the directory.
 func unpack(archive string, spec Spec, target string) error {

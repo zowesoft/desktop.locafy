@@ -340,6 +340,8 @@ export function ProjectServices({ projectID }: { projectID: string }) {
   const [name, setName] = useState("");
   const [engine, setEngine] = useState("postgresql");
   const [actionError, setActionError] = useState("");
+  const [installError, setInstallError] = useState("");
+  const [installing, setInstalling] = useState("");
   const [pendingRemoval, setPendingRemoval] = useState<Instance | null>(null);
 
   const services = useProjectServices(projectID);
@@ -358,6 +360,22 @@ export function ProjectServices({ projectID }: { projectID: string }) {
       setName("");
       await refresh();
     },
+  });
+
+  // An engine Locafy can install itself is downloaded into its own engines
+  // folder, so it no longer depends on the machine having it on PATH.
+  const install = useMutation({
+    mutationFn: (template: Template) => ServicesService.InstallEngine(template.Engine),
+    onMutate: (template: Template) => {
+      setInstallError("");
+      setInstalling(template.Engine);
+    },
+    onSuccess: async (installed) => {
+      await queryClient.invalidateQueries({ queryKey: serviceCatalogueKey });
+      setEngine(installed.Engine);
+    },
+    onError: (error: Error) => setInstallError(error.message),
+    onSettled: () => setInstalling(""),
   });
 
   const start = useMutation({
@@ -485,31 +503,60 @@ export function ProjectServices({ projectID }: { projectID: string }) {
               <Label>Engine</Label>
               <div className="grid gap-2">
                 {templates.map((template) => (
-                  <button
+                  <div
                     key={template.Engine}
-                    type="button"
-                    aria-pressed={template.Engine === selected?.Engine}
                     className={cn(
-                      "rounded-lg border px-3 py-2 text-left text-sm",
+                      "overflow-hidden rounded-lg border",
                       template.Engine === selected?.Engine
-                        ? "border-primary/50 bg-primary/10"
-                        : "border-border hover:bg-muted/40",
-                      !template.Available && "opacity-60",
+                        ? "border-primary/50"
+                        : "border-border",
                     )}
-                    onClick={() => setEngine(template.Engine)}
                   >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="font-medium">
-                        {template.Name} {template.Available ? template.Version : ""}
+                    <button
+                      type="button"
+                      aria-pressed={template.Engine === selected?.Engine}
+                      className={cn(
+                        "w-full px-3 py-2 text-left text-sm",
+                        template.Engine === selected?.Engine
+                          ? "bg-primary/10"
+                          : "hover:bg-muted/40",
+                        !template.Available && "opacity-60",
+                      )}
+                      onClick={() => setEngine(template.Engine)}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="font-medium">
+                          {template.Name} {template.Available ? template.Version : ""}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {template.Available ? `port ${template.DefaultPort}` : "Not installed"}
+                        </span>
                       </span>
-                      <span className="text-xs text-muted-foreground">
-                        {template.Available ? `port ${template.DefaultPort}` : "Not installed"}
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {template.Available ? template.Summary : template.Detail}
                       </span>
-                    </span>
-                    <span className="mt-0.5 block text-xs text-muted-foreground">
-                      {template.Available ? template.Summary : template.Detail}
-                    </span>
-                  </button>
+                    </button>
+                    {!template.Available && (
+                      <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-2">
+                        <span className="text-xs text-muted-foreground">
+                          Locafy can download it into its own engines folder.
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          className="h-7 shrink-0 px-2 text-xs"
+                          aria-label={`Install ${template.Name}`}
+                          disabled={install.isPending}
+                          onClick={() => install.mutate(template)}
+                        >
+                          {installing === template.Engine
+                            ? "Installing…"
+                            : `Install ${template.Name}`}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 ))}
                 {templates.length === 0 && (
                   <p className="text-xs text-muted-foreground">No engine is in the catalogue.</p>
@@ -526,6 +573,10 @@ export function ProjectServices({ projectID }: { projectID: string }) {
                 onChange={(event) => setName(event.target.value)}
               />
             </div>
+
+            {installError && (
+              <p className="text-xs text-destructive">{installError}</p>
+            )}
 
             {create.isError && (
               <p className="text-xs text-destructive">{(create.error as Error).message}</p>
