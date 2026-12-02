@@ -35,6 +35,17 @@ var mysqlTemplate = Template{
 	DefaultPort: 3306,
 }
 
+// mailpitTemplate is the catalogue entry for Mailpit, the mail capture engine
+// ADR-0020 calls the cheapest addition: one static binary for every platform,
+// no installer, no initialiser, and two ports (SMTP and its web inbox).
+var mailpitTemplate = Template{
+	Engine:          EngineMailpit,
+	Name:            "Mailpit",
+	Summary:         "SMTP capture server with a web inbox and API.",
+	DefaultPort:     1025,
+	DefaultHTTPPort: 8025,
+}
+
 // binaries is a resolved engine installation: the programs the lifecycle needs,
 // all taken from one installation directory.
 type binaries struct {
@@ -56,6 +67,7 @@ var findEngine = discoverEngine
 var (
 	findPostgres = discoverPostgres
 	findMySQL    = discoverMySQL
+	findMailpit  = discoverMailpit
 )
 
 // engineVersionTimeout bounds the version probe; an engine that cannot answer
@@ -68,8 +80,60 @@ func discoverEngine(engine string) (binaries, error) {
 		return findPostgres()
 	case EngineMySQL:
 		return findMySQL()
+	case EngineMailpit:
+		return findMailpit()
 	}
 	return binaries{}, ErrUnknownEngine
+}
+
+// discoverMailpit finds the Mailpit binary. It ships as a single executable, so
+// there is no installation directory to resolve programs from and no
+// initialiser: the server program is the whole engine.
+func discoverMailpit() (binaries, error) {
+	directories := mailpitDirectories()
+	if len(directories) == 0 {
+		return binaries{}, fmt.Errorf("no Mailpit installation was found in the usual locations")
+	}
+	for _, directory := range directories {
+		server := filepath.Join(directory, executable("mailpit"))
+		if info, err := os.Stat(server); err != nil || info.IsDir() {
+			continue
+		}
+		version, err := mailpitVersion(server)
+		if err != nil {
+			continue
+		}
+		return binaries{engine: EngineMailpit, server: server, version: version, location: directory}, nil
+	}
+	return binaries{}, fmt.Errorf("Mailpit was found at %s but did not report its version", directories[0])
+}
+
+// mailpitDirectories returns the folders that may hold the Mailpit binary:
+// PATH, the platform's usual install locations, and Locafy's managed engines.
+func mailpitDirectories() []string {
+	var directories []string
+	if path, err := exec.LookPath(executable("mailpit")); err == nil {
+		directories = append(directories, filepath.Dir(path))
+	}
+
+	patterns := []string{}
+	switch runtime.GOOS {
+	case "windows":
+		patterns = append(patterns,
+			filepath.Join(os.Getenv("LOCALAPPDATA"), "Mailpit"),
+			`C:\laragon\bin\mailpit*`,
+		)
+	default:
+		patterns = append(patterns,
+			"/opt/homebrew/bin",
+			"/usr/local/bin",
+			"/opt/local/bin",
+		)
+	}
+	if root, err := DataRoot(); err == nil {
+		patterns = append(patterns, filepath.Join(filepath.Dir(root), "engines", "mailpit", "*"))
+	}
+	return expandDirectories(directories, patterns)
 }
 
 // discoverPostgres finds the newest PostgreSQL installation whose programs this
@@ -307,6 +371,19 @@ var postgresVersionPattern = regexp.MustCompile(`\(PostgreSQL\)\s+([0-9][0-9.]*)
 // "… Ver 8.0.30 for Win64 on x86_64 (MySQL Community Server - GPL)".
 var mysqlVersionPattern = regexp.MustCompile(`Ver\s+([0-9][0-9.]*)`)
 
+// mailpitVersionPattern reads "mailpit v1.34.0" from the version probe.
+var mailpitVersionPattern = regexp.MustCompile(`v([0-9][0-9.]*)`)
+
+// mailpitVersion asks the binary for its version. Mailpit answers the `version`
+// subcommand; a build that only knows --version is still read rather than
+// treated as missing.
+func mailpitVersion(bin string) (string, error) {
+	if version, err := probeVersion(bin, mailpitVersionPattern, "version"); err == nil {
+		return version, nil
+	}
+	return probeVersion(bin, mailpitVersionPattern, "--version")
+}
+
 // postgresVersion asks the program for its version rather than trusting a
 // folder name.
 func postgresVersion(bin string) (string, error) {
@@ -317,10 +394,13 @@ func mysqlVersion(bin string) (string, error) {
 	return probeVersion(bin, mysqlVersionPattern)
 }
 
-func probeVersion(bin string, pattern *regexp.Regexp) (string, error) {
+func probeVersion(bin string, pattern *regexp.Regexp, args ...string) (string, error) {
+	if len(args) == 0 {
+		args = []string{"--version"}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), engineVersionTimeout)
 	defer cancel()
-	command := process.CommandFor(ctx, bin, []string{"--version"})
+	command := process.CommandFor(ctx, bin, args)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("read %s version: %w", filepath.Base(bin), err)

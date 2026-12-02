@@ -36,6 +36,12 @@ export interface Instance {
     "Engine": string;
     "Version": string;
     "Port": number;
+
+    /**
+     * HTTPPort is the engine's second port, used by Mailpit's web inbox. Zero
+     * for an engine that listens on one port.
+     */
+    "HTTPPort": number;
     "DataDirectory": string;
     "DatabaseName": string;
     "UserName": string;
@@ -68,6 +74,12 @@ export interface Template {
     "Name": string;
     "Summary": string;
     "DefaultPort": number;
+
+    /**
+     * DefaultHTTPPort is the preferred second port, zero when the engine
+     * listens on one.
+     */
+    "DefaultHTTPPort": number;
     "Version": string;
     "Available": boolean;
     "Location": string;

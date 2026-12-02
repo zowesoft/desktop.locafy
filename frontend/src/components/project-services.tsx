@@ -86,6 +86,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
 function engineLabel(engine: string): string {
   if (engine === "postgresql") return "PostgreSQL";
   if (engine === "mysql") return "MySQL";
+  if (engine === "mailpit") return "Mailpit";
   return engine;
 }
 
@@ -153,7 +154,12 @@ function ServiceRow({
             <p className="mt-1 text-xs text-destructive">{service.Error}</p>
           )}
         </td>
-        <td className="px-4 py-2.5 font-mono text-xs">127.0.0.1:{service.Port}</td>
+        <td className="px-4 py-2.5 font-mono text-xs">
+          127.0.0.1:{service.Port}
+          {service.HTTPPort > 0 && (
+            <span className="text-muted-foreground"> · web {service.HTTPPort}</span>
+          )}
+        </td>
         <td className="px-4 py-2.5">
           <span
             className={cn(
@@ -239,8 +245,15 @@ function ServiceRow({
               <CopyField label="URL" value={service.Connection.URL} />
               <CopyField label="Environment" value={service.Connection.Environment} />
               <CopyField label="Host" value={service.Connection.HostPort} />
-              <CopyField label="Database" value={service.Connection.Database} />
-              <CopyField label="User" value={service.Connection.User} />
+              {service.HTTPPort > 0 && (
+                <CopyField label="Inbox" value={`http://127.0.0.1:${service.HTTPPort}`} />
+              )}
+              {service.Connection.Database && (
+                <CopyField label="Database" value={service.Connection.Database} />
+              )}
+              {service.Connection.User && (
+                <CopyField label="User" value={service.Connection.User} />
+              )}
               <div className="space-y-0.5">
                 <span className="text-xs text-muted-foreground">Data directory</span>
                 <p className="font-mono text-xs break-all">{service.DataDirectory}</p>

@@ -73,6 +73,7 @@ func useStubEngine(t *testing.T) binaries {
 	programs := stubEngine(t)
 	previousFind := findPostgres
 	previousMySQL := findMySQL
+	previousMailpit := findMailpit
 	previousBind := bindProbe
 	previousProbe := healthProbe
 	previousInterval := healthInterval
@@ -82,6 +83,7 @@ func useStubEngine(t *testing.T) binaries {
 	// MySQL stays out of the way unless a test describes it, so a developer's
 	// installed copy cannot change what the catalogue tests see.
 	findMySQL = func() (binaries, error) { return binaries{}, errors.New("not installed") }
+	findMailpit = func() (binaries, error) { return binaries{}, errors.New("not installed") }
 	bindProbe = func(int) error { return nil }
 	healthProbe = func(int) error { return nil }
 	healthInterval = 30 * time.Millisecond
@@ -90,6 +92,7 @@ func useStubEngine(t *testing.T) binaries {
 	t.Cleanup(func() {
 		findPostgres = previousFind
 		findMySQL = previousMySQL
+		findMailpit = previousMailpit
 		bindProbe = previousBind
 		healthProbe = previousProbe
 		healthInterval = previousInterval
@@ -301,8 +304,9 @@ func TestCatalogueReportsWhetherTheEngineIsInstalled(t *testing.T) {
 	setup(t)
 
 	templates := Catalogue()
-	if len(templates) != 2 || templates[0].Engine != EnginePostgreSQL || templates[1].Engine != EngineMySQL {
-		t.Fatalf("catalogue = %+v, want PostgreSQL and MySQL", templates)
+	if len(templates) != 3 || templates[0].Engine != EnginePostgreSQL ||
+		templates[1].Engine != EngineMySQL || templates[2].Engine != EngineMailpit {
+		t.Fatalf("catalogue = %+v, want PostgreSQL, MySQL and Mailpit", templates)
 	}
 	if !templates[0].Available || templates[0].Version != "17.6" || templates[0].Location == "" {
 		t.Fatalf("template = %+v, want the installed engine described", templates[0])
@@ -870,8 +874,8 @@ func TestCatalogueOffersMySQLWhenItIsInstalled(t *testing.T) {
 	findMySQL = func() (binaries, error) { return programs, nil }
 
 	templates := Catalogue()
-	if len(templates) != 2 {
-		t.Fatalf("catalogue = %+v, want both engines", templates)
+	if len(templates) != 3 {
+		t.Fatalf("catalogue = %+v, want every engine", templates)
 	}
 	mysql := templates[1]
 	if mysql.Engine != EngineMySQL || !mysql.Available {
@@ -879,6 +883,44 @@ func TestCatalogueOffersMySQLWhenItIsInstalled(t *testing.T) {
 	}
 	if mysql.Version != "8.0.30" || mysql.Location != programs.server || mysql.DefaultPort != 3306 {
 		t.Fatalf("template = %+v, want the discovered version, program and port", mysql)
+	}
+}
+
+func TestCreateGivesMailpitTwoPortsAndNoDatabase(t *testing.T) {
+	database, projectID, root := setup(t)
+	findMailpit = func() (binaries, error) {
+		return binaries{engine: EngineMailpit, server: "mailpit", version: "1.34.0", location: t.TempDir()}, nil
+	}
+
+	instance := createEngine(t, database, root, projectID, EngineMailpit, "")
+	if instance.Engine != EngineMailpit || instance.Version != "1.34.0" {
+		t.Fatalf("service = %+v, want a Mailpit instance with the discovered version", instance)
+	}
+	if instance.Port != 1025 || instance.HTTPPort != 8025 {
+		t.Fatalf("ports = %d/%d, want the SMTP and inbox defaults", instance.Port, instance.HTTPPort)
+	}
+	if instance.DatabaseName != "" || instance.UserName != "" {
+		t.Fatalf("service = %+v, want no database or user for a mail catcher", instance)
+	}
+	if instance.Connection.URL != "smtp://127.0.0.1:1025" {
+		t.Fatalf("url = %q, want the SMTP endpoint an application connects to", instance.Connection.URL)
+	}
+	if !strings.Contains(instance.Connection.Environment, "MAIL_PORT=1025") {
+		t.Fatalf("environment = %q, want the mailer variables", instance.Connection.Environment)
+	}
+}
+
+func TestMailpitTakesASecondPortWhenTheFirstIsHeld(t *testing.T) {
+	database, projectID, root := setup(t)
+	findMailpit = func() (binaries, error) {
+		return binaries{engine: EngineMailpit, server: "mailpit", version: "1.34.0", location: t.TempDir()}, nil
+	}
+	first := createEngine(t, database, root, projectID, EngineMailpit, "Inbox")
+	second := createEngine(t, database, root, projectID, EngineMailpit, "Second inbox")
+
+	if second.Port == first.Port || second.HTTPPort == first.HTTPPort || second.Port == first.HTTPPort || second.HTTPPort == first.Port {
+		t.Fatalf("ports %d/%d and %d/%d overlap, want every port unique",
+			first.Port, first.HTTPPort, second.Port, second.HTTPPort)
 	}
 }
 

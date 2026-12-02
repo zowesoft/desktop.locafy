@@ -156,9 +156,11 @@ func (s *Supervisor) Start(id string) (Instance, error) {
 	if err := initialiseData(service, binaries); err != nil {
 		return service, s.fail(id, err)
 	}
-	if !portAvailable(service.Port) {
-		return service, s.fail(id, fmt.Errorf("%w: port %d is held by another process; Locafy will not stop it",
-			ErrPortInUse, service.Port))
+	for _, port := range servicePorts(service) {
+		if !portAvailable(port) {
+			return service, s.fail(id, fmt.Errorf("%w: port %d is held by another process; Locafy will not stop it",
+				ErrPortInUse, port))
+		}
 	}
 
 	argv := serverArguments(service)
@@ -322,7 +324,13 @@ func (s *Supervisor) Stop(id string) error {
 	s.emitState(id)
 
 	if service, err := Get(s.database, id); err == nil {
-		requestShutdown(service)
+		if service.Engine == EngineMailpit && pid > 0 {
+			// Mailpit has no shutdown command and holds no state that needs a
+			// clean exit, so its supervised tree kill is the stop.
+			process.KillTree(pid)
+		} else {
+			requestShutdown(service)
+		}
 	}
 
 	tracef("stop %s waiting (pid %d)", id, pid)
@@ -429,13 +437,16 @@ func (s *Supervisor) trackHealth(id string, live *liveService, service Instance)
 			return
 		case <-ticker.C:
 			health := HealthHealthy
-			detail := fmt.Sprintf("Answering on port %d.", service.Port)
+			detail := healthDetail(service)
 			if err := healthProbe(service.Port); err != nil {
 				health = HealthUnhealthy
 				detail = fmt.Sprintf("No connection was accepted on port %d.", service.Port)
 			} else if !live.prepared {
 				live.prepared = true
-				s.prepareDatabase(id, service)
+				// Only an engine with a database has one to create.
+				if service.Engine != EngineMailpit {
+					s.prepareDatabase(id, service)
+				}
 			}
 			if !s.setHealth(id, live.pid, health, detail) {
 				return
@@ -445,6 +456,15 @@ func (s *Supervisor) trackHealth(id string, live *liveService, service Instance)
 			}
 		}
 	}
+}
+
+// healthDetail is the sentence recorded beside a healthy reading: Mailpit
+// answers on two ports, so naming only the first would hide its inbox.
+func healthDetail(service Instance) string {
+	if service.Engine == EngineMailpit && service.HTTPPort > 0 {
+		return fmt.Sprintf("Answering SMTP on port %d, inbox on port %d.", service.Port, service.HTTPPort)
+	}
+	return fmt.Sprintf("Answering on port %d.", service.Port)
 }
 
 // prepareDatabase makes sure the instance holds the database its connection
@@ -575,10 +595,30 @@ func (s *Supervisor) clearPrepareError(id string) {
 		WHERE id = ? AND status = ? AND error LIKE 'The database % could not be created%'`, id, StatusRunning)
 }
 
+// servicePorts lists every port an instance binds, so a start refuses when any
+// of them is already held.
+func servicePorts(service Instance) []int {
+	ports := []int{service.Port}
+	if service.HTTPPort > 0 {
+		ports = append(ports, service.HTTPPort)
+	}
+	return ports
+}
+
 // serverArguments is the foreground command for one instance. Each engine keeps
 // its own spelling; the supervisor's promises — recorded pid, captured output,
-// loopback binding — are the same for both.
+// loopback binding — are the same for every engine.
 func serverArguments(service Instance) []string {
+	switch service.Engine {
+	case EngineMailpit:
+		// Mailpit keeps its messages in a single file and serves the inbox on
+		// its second port. Loopback only, as every managed engine is.
+		return []string{
+			"--smtp", net.JoinHostPort("127.0.0.1", strconv.Itoa(service.Port)),
+			"--listen", net.JoinHostPort("127.0.0.1", strconv.Itoa(service.HTTPPort)),
+			"--database", filepath.Join(service.DataDirectory, "mailpit.db"),
+		}
+	}
 	if service.Engine == EngineMySQL {
 		args := []string{
 			"--datadir=" + service.DataDirectory,
@@ -624,7 +664,15 @@ func prepareDatabaseArguments(service Instance) []string {
 // initialiseData runs the engine's initialiser once, when the data directory
 // has no cluster in it yet.
 func initialiseData(service Instance, binaries binaries) error {
-	if service.Engine == EngineMySQL {
+	switch service.Engine {
+	case EngineMailpit:
+		// Mailpit has no initialiser: it creates its message file on first
+		// write, so the folder only has to exist.
+		if err := os.MkdirAll(service.DataDirectory, 0o755); err != nil {
+			return fmt.Errorf("create the data directory: %w", err)
+		}
+		return nil
+	case EngineMySQL:
 		return initialiseMySQLData(service, binaries)
 	}
 	return initialisePostgresData(service, binaries)
@@ -691,6 +739,10 @@ func initialisePostgresData(service Instance, binaries binaries) error {
 // requestShutdown asks the engine's control program to stop the cluster. It is
 // best effort: the caller falls back to killing the supervised tree.
 func requestShutdown(service Instance) {
+	// Mailpit has no control program: its supervised tree kill is the stop.
+	if service.Engine == EngineMailpit {
+		return
+	}
 	binaries, err := findEngine(service.Engine)
 	if err != nil {
 		return

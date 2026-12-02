@@ -23,6 +23,7 @@ import (
 const (
 	EnginePostgreSQL = "postgresql"
 	EngineMySQL      = "mysql"
+	EngineMailpit    = "mailpit"
 )
 
 // Process states, matching the applications vocabulary.
@@ -77,12 +78,15 @@ type Connection struct {
 // Instance is one configured server: an engine, a data directory and an
 // allocated port, owned by a project.
 type Instance struct {
-	ID              string
-	ProjectID       string
-	Name            string
-	Engine          string
-	Version         string
-	Port            int
+	ID        string
+	ProjectID string
+	Name      string
+	Engine    string
+	Version   string
+	Port      int
+	// HTTPPort is the engine's second port, used by Mailpit's web inbox. Zero
+	// for an engine that listens on one port.
+	HTTPPort        int
 	DataDirectory   string
 	DatabaseName    string
 	UserName        string
@@ -105,10 +109,13 @@ type Template struct {
 	Name        string
 	Summary     string
 	DefaultPort int
-	Version     string
-	Available   bool
-	Location    string
-	Detail      string
+	// DefaultHTTPPort is the preferred second port, zero when the engine
+	// listens on one.
+	DefaultHTTPPort int
+	Version         string
+	Available       bool
+	Location        string
+	Detail          string
 }
 
 // CreateInput is what attaching a service needs: which engine, and the name the
@@ -137,7 +144,7 @@ func DataRoot() (string, error) {
 // templates is the catalogue's engine list, whether or not this machine can run
 // each one.
 func templates() []Template {
-	return []Template{postgresTemplate, mysqlTemplate}
+	return []Template{postgresTemplate, mysqlTemplate, mailpitTemplate}
 }
 
 // Catalogue lists the engines Locafy can attach, with the state of each on this
@@ -223,20 +230,34 @@ func Create(database *sql.DB, root string, projectID string, input CreateInput) 
 		return Instance{}, err
 	}
 
+	// An engine with a second port gets one allocated too, kept clear of the
+	// first and of every other instance's ports.
+	httpPort := 0
+	if template.DefaultHTTPPort > 0 {
+		httpPort, err = allocatePort(database, template.DefaultHTTPPort, port)
+		if err != nil {
+			return Instance{}, err
+		}
+	}
+
 	// MySQL has no trust authentication: a fresh instance's root account is
 	// created with an empty password and is only reachable on loopback, which is
-	// the same local-development posture PostgreSQL's trust rule gives.
+	// the same local-development posture PostgreSQL's trust rule gives. Mailpit
+	// starts no database at all, so it has neither a name nor a user.
 	databaseName, userName := defaultDatabase, defaultUser
-	if engine == EngineMySQL {
+	switch engine {
+	case EngineMySQL:
 		userName = "root"
+	case EngineMailpit:
+		databaseName, userName = "", ""
 	}
 
 	id := db.NewID()
 	dataDirectory := filepath.Join(root, id, "data")
 	_, err = database.Exec(`INSERT INTO services
-			(id, project_id, name, engine, version, port, data_directory, database_name, user_name)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, projectID, name, engine, template.Version, port, dataDirectory, databaseName, userName)
+			(id, project_id, name, engine, version, port, http_port, data_directory, database_name, user_name)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, projectID, name, engine, template.Version, port, httpPort, dataDirectory, databaseName, userName)
 	if err != nil {
 		if isUniqueViolation(err) {
 			if strings.Contains(err.Error(), "services.port") {
@@ -271,14 +292,14 @@ func Remove(database *sql.DB, id string) (Removal, error) {
 	return Removal{Name: service.Name, DataDirectory: service.DataDirectory}, nil
 }
 
-const columns = `id, project_id, name, engine, version, port, data_directory, database_name, user_name,
+const columns = `id, project_id, name, engine, version, port, http_port, data_directory, database_name, user_name,
 	status, error, started_at, health, health_detail, health_checked_at, pid, created_at, updated_at`
 
 func scan(row interface{ Scan(...any) error }) (Instance, error) {
 	var service Instance
 	var pid sql.NullInt64
 	err := row.Scan(&service.ID, &service.ProjectID, &service.Name, &service.Engine, &service.Version,
-		&service.Port, &service.DataDirectory, &service.DatabaseName, &service.UserName, &service.Status,
+		&service.Port, &service.HTTPPort, &service.DataDirectory, &service.DatabaseName, &service.UserName, &service.Status,
 		&service.Error, &service.StartedAt, &service.Health, &service.HealthDetail, &service.HealthCheckedAt,
 		&pid, &service.CreatedAt, &service.UpdatedAt)
 	if err != nil {
@@ -297,6 +318,19 @@ func scan(row interface{ Scan(...any) error }) (Instance, error) {
 
 func connectionFor(service Instance) Connection {
 	hostPort := net.JoinHostPort("127.0.0.1", strconv.Itoa(service.Port))
+	if service.Engine == EngineMailpit {
+		// Mailpit speaks SMTP and serves its inbox over HTTP: the one an
+		// application needs is the SMTP endpoint, and the two variables below
+		// are what Laravel and Symfony read for a mailer.
+		url := "smtp://" + hostPort
+		return Connection{
+			Host:        "127.0.0.1",
+			HostPort:    hostPort,
+			Port:        service.Port,
+			URL:         url,
+			Environment: "MAIL_HOST=127.0.0.1\nMAIL_PORT=" + strconv.Itoa(service.Port) + "\nMAIL_MAILER=smtp",
+		}
+	}
 	scheme := "postgresql"
 	if service.Engine == EngineMySQL {
 		scheme = "mysql"
@@ -314,9 +348,13 @@ func connectionFor(service Instance) Connection {
 }
 
 // allocatePort takes the engine's preferred port, or the next one that neither
-// another live instance nor a listener on this machine holds.
-func allocatePort(database *sql.DB, preferred int) (int, error) {
+// another live instance nor a listener on this machine holds. alsoAvoid names
+// ports the instance has already taken, such as its first one.
+func allocatePort(database *sql.DB, preferred int, alsoAvoid ...int) (int, error) {
 	for candidate := preferred; candidate < preferred+maxPortCandidates; candidate++ {
+		if contains(alsoAvoid, candidate) {
+			continue
+		}
 		held, err := portRecorded(database, candidate)
 		if err != nil {
 			return 0, err
@@ -329,9 +367,20 @@ func allocatePort(database *sql.DB, preferred int) (int, error) {
 	return 0, fmt.Errorf("no free port between %d and %d", preferred, preferred+maxPortCandidates-1)
 }
 
+func contains(values []int, wanted int) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+// portRecorded reports whether a live instance holds the port, on either of its
+// two ports.
 func portRecorded(database *sql.DB, port int) (bool, error) {
 	var count int
-	err := database.QueryRow(`SELECT count(*) FROM services WHERE port = ? AND deleted_at IS NULL`, port).Scan(&count)
+	err := database.QueryRow(`SELECT count(*) FROM services WHERE (port = ? OR http_port = ?) AND deleted_at IS NULL`, port, port).Scan(&count)
 	if err != nil {
 		return false, fmt.Errorf("check recorded ports: %w", err)
 	}
