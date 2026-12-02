@@ -8,12 +8,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOutletContext } from "react-router-dom";
 import {
   AlertTriangle,
-  ExternalLink,
   Info,
   Layers,
   Pencil,
   Plus,
-  Terminal as TerminalIcon,
   Trash2,
 } from "lucide-react";
 import * as ProjectsService from "../../bindings/locafy.dev/desktop/internal/projects/service";
@@ -21,6 +19,7 @@ import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal
 import * as EnvironmentService from "../../bindings/locafy.dev/desktop/internal/environment/service";
 import type { Variable } from "../../bindings/locafy.dev/desktop/internal/environment/models";
 import { LiveLogs } from "@/components/live-logs";
+import { TerminalView } from "@/components/terminal-view";
 import { ProjectServices } from "@/components/project-services";
 import { ProjectDomains } from "@/components/project-domains";
 import type { Project } from "../../bindings/locafy.dev/desktop/internal/projects/models";
@@ -498,28 +497,10 @@ export function ProjectTerminalTab() {
           <span className="size-3 rounded-full bg-amber-400/50" />
           <span className="size-3 rounded-full bg-success/50" />
           <span className="ml-3 font-mono text-xs text-muted-foreground">
-            {project.Name} — project terminal
+            {project.Name} — {project.RootPath}
           </span>
         </div>
-        <CardContent className="flex min-h-[280px] flex-col items-center justify-center gap-4 bg-[#0D0D12] py-14">
-          <div className="flex size-12 items-center justify-center rounded-xl bg-primary/15 text-primary">
-            <TerminalIcon className="size-6" />
-          </div>
-          <div className="text-center space-y-2">
-            <p className="font-medium text-white">Built-in terminal is coming soon</p>
-            <p className="text-sm text-muted-foreground max-w-xs">
-              Will open in <span className="text-muted-foreground/80 font-mono">{project.RootPath}</span> using your preferred shell.
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2 bg-transparent border-muted-foreground/30 text-muted-foreground hover:text-foreground hover:border-muted-foreground"
-          >
-            <ExternalLink className="mr-1.5 size-3.5" />
-            Open in system terminal
-          </Button>
-        </CardContent>
+        <TerminalView scope="project" projectID={project.ID} className="h-[420px]" />
       </Card>
     </SectionWrap>
   );

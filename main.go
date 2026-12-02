@@ -32,6 +32,7 @@ import (
 	"locafy.dev/desktop/internal/services"
 	"locafy.dev/desktop/internal/settings"
 	"locafy.dev/desktop/internal/status"
+	"locafy.dev/desktop/internal/terminal"
 	"locafy.dev/desktop/internal/tools"
 )
 
@@ -121,6 +122,7 @@ func run() error {
 		slog.Info("history pruned to its retention window", "rows", pruned)
 	}
 	networkService := network.NewService(database)
+	terminalService := terminal.NewService(database)
 	environmentService := environment.NewService(database)
 	scaffoldService := scaffold.NewService(database)
 	runtimesService := runtimes.NewService()
@@ -160,6 +162,7 @@ func run() error {
 			application.NewService(diagnosticsService),
 			application.NewService(analyticsService),
 			application.NewService(networkService),
+			application.NewService(terminalService),
 			application.NewService(environmentService),
 			application.NewService(scaffoldService),
 			application.NewService(runtimesService),
@@ -195,6 +198,8 @@ func run() error {
 	// A server started from Locafy must not outlive it.
 	app.OnShutdown(appsService.StopAll)
 	app.OnShutdown(servicesService.StopAll)
+	// No shell outlives the engine (ADR-0024).
+	app.OnShutdown(terminalService.StopAll)
 	app.OnShutdown(func() { networkService.StopProxy() })
 
 	startPosition, startX, startY := windowStartPosition()

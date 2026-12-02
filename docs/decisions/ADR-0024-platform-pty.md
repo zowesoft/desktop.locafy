@@ -1,6 +1,6 @@
 # ADR-0024: A platform PTY for the integrated terminal
 
-- **Status:** Proposed — awaiting the operator's approval; nothing in this record is implemented yet
+- **Status:** Accepted — approved by the operator on 2026-12-02 with all four answers unchanged; implemented in `internal/terminal`
 - **Date:** 2026-11-27
 - **Depends on:** ADR-0001 (cross-platform from day one), ADR-0013 (process supervision and tree termination), ADR-0023 (the CA processes inherit)
 - **Affects:** DESK-DEVX-001
@@ -209,3 +209,27 @@ place with a "press Enter to start a new session" state rather than vanishing.
 
 Approval of this record — or a change to these four answers — is what unblocks
 the terminal half of DESK-DEVX-001. No code for it is written until then.
+
+## Update 2026-12-02 — approved and implemented
+
+The operator approved this record with the four answers as proposed, so the
+terminal was built to them: `creack/pty` v1.1.24 for macOS and Linux and
+`UserExistsError/conpty` v0.1.4 for Windows, both confined to
+`internal/terminal` behind the `Process` interface (`Read`, `Write`, `Resize`,
+`Wait`, `Pid`, `Close`); `pwsh.exe`, then `powershell.exe`, then `COMSPEC` on
+Windows; no transcript anywhere — terminal bytes exist only in the xterm.js
+buffer, and the log store, the database and the filesystem are never written
+from a session.
+
+The implementation adds what the decision needed: one engine-owned session per
+tab (`terminal.Service.Start(scope, projectID)`), a global session in the
+operator's home directory and a project session in the project's root, the
+engine's own environment plus the local CA variables, an initial 80x24 size
+corrected by the emulator's first fit, and a close that writes EOF, waits two
+seconds and then terminates the process tree. Sessions are ended by
+`StopAll` on shutdown, so no shell outlives the engine.
+
+The ConPTY floor is enforced rather than assumed: `conpty.IsConPtyAvailable()`
+is checked before a session starts, and a machine below Windows 10 1809 gets a
+stated refusal naming the version. Nothing was written to support a pre-ConPTY
+fallback, as the record decided.
