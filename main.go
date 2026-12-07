@@ -108,7 +108,18 @@ func run() error {
 		return days
 	})
 	defer historySampler.Close()
-	servicesService := services.NewService(database)
+	// The downloads manager owns install history, so it is made first: the
+	// services service records its engine installs in the same history.
+	downloadsManager := downloads.NewManager(
+		database,
+		tools.ManagedRoot(),
+		func(name string, data any) {
+			if app := application.Get(); app != nil {
+				app.Event.Emit(name, data)
+			}
+		},
+	)
+	servicesService := services.NewService(database, downloadsManager)
 	appsService := applications.NewService(database, services.SupervisorOf(servicesService))
 	logStore := logs.NewStore(database, logs.DefaultCapacity)
 	applications.SupervisorOf(appsService).SetLogSink(logStore)
@@ -126,15 +137,6 @@ func run() error {
 	environmentService := environment.NewService(database)
 	scaffoldService := scaffold.NewService(database)
 	runtimesService := runtimes.NewService()
-	downloadsManager := downloads.NewManager(
-		database,
-		tools.ManagedRoot(),
-		func(name string, data any) {
-			if app := application.Get(); app != nil {
-				app.Event.Emit(name, data)
-			}
-		},
-	)
 	downloadsService := downloads.NewService(downloadsManager)
 	// The vendors are re-read on a timer so a screen visit does not have to make
 	// the process wait on the network, and a vendor that failed at startup is

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"locafy.dev/desktop/internal/db"
@@ -43,6 +44,24 @@ func (m *Manager) insertJob(label string, spec Spec) (Job, error) {
 		return Job{}, fmt.Errorf("record install job: %w", err)
 	}
 	return m.Get(id)
+}
+
+// insertWorkJob records a fresh queued row for work another package performs
+// itself. It carries no installable spec: retrying it would have nothing to
+// re-run, so the row is removed rather than retried.
+func (m *Manager) insertWorkJob(kindID string, label string, targetDir string) (Job, error) {
+	id := db.NewID()
+	if _, err := m.db.Exec(`INSERT INTO install_jobs (id, kind_id, label, spec, state, target_dir)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		id, kindID, label, "", StateQueued, targetDir); err != nil {
+		return Job{}, fmt.Errorf("record install job: %w", err)
+	}
+	return m.Get(id)
+}
+
+// rename gives a running job its final label, once the work knows the version.
+func (m *Manager) rename(id string, label string) {
+	m.publish(id, `UPDATE install_jobs SET label = ?, updated_at = ? WHERE id = ?`, label, now())
 }
 
 // Get reads one job row.
@@ -138,6 +157,10 @@ func (m *Manager) Retry(id string) (Job, error) {
 	var specJSON string
 	if err := m.db.QueryRow(`SELECT spec FROM install_jobs WHERE id = ?`, id).Scan(&specJSON); err != nil {
 		return Job{}, fmt.Errorf("read install job: %w", err)
+	}
+	if strings.TrimSpace(specJSON) == "" {
+		// Work another package performed itself has no spec to replay.
+		return Job{}, ErrNotRetryable
 	}
 	if err := json.Unmarshal([]byte(specJSON), &spec); err != nil {
 		return Job{}, fmt.Errorf("read install spec: %w", err)

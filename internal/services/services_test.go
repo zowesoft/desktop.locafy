@@ -645,7 +645,7 @@ func TestRemoveKeepsTheDataDirectoryAndItsFiles(t *testing.T) {
 
 func TestRemoveStopsARunningServiceFirst(t *testing.T) {
 	database, projectID, root := setup(t)
-	service := NewService(database)
+	service := NewService(database, nil)
 	service.root = root
 
 	instance, err := service.Create(projectID, CreateInput{Engine: EnginePostgreSQL, Name: "Cache database"})

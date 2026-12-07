@@ -72,6 +72,9 @@ export function DownloadsScreen() {
   };
   const updateByKind = new Map((updates.data ?? []).map((entry) => [entry.kind, entry]));
   const entries = jobs.data ?? [];
+  // Engine installs share this history but are not managed runtimes: the
+  // catalogue decides which rows can be retried or uninstalled from here.
+  const managedKinds = new Set((installables.data ?? []).map((installable) => installable.kind));
   const running = entries.filter((job) => job.state === "running" || job.state === "queued");
   const finished = entries.filter((job) => job.state !== "running" && job.state !== "queued");
 
@@ -209,29 +212,37 @@ export function DownloadsScreen() {
                   History
                 </h2>
                 <ul className="space-y-3">
-                  {finished.map((job) => (
-                    <li key={job.id}>
-                      <JobRow job={job}>
-                        {(job.state === "failed" || job.state === "cancelled") && (
-                          <>
-                            <Button variant="outline" size="sm" onClick={() => retry.mutate(job.id)}>
-                              Retry
-                            </Button>
+                  {finished.map((job) => {
+                    const managed = managedKinds.has(job.kindId);
+                    return (
+                      <li key={job.id}>
+                        <JobRow job={job}>
+                          {!managed && (
                             <Button variant="ghost" size="sm" onClick={() => remove.mutate(job.id)}>
                               Remove
                             </Button>
-                          </>
-                        )}
-                        {job.state === "succeeded" && (
-                          <UninstallButton
-                            job={job}
-                            busy={uninstall.isPending}
-                            onConfirm={() => uninstall.mutate(job)}
-                          />
-                        )}
-                      </JobRow>
-                    </li>
-                  ))}
+                          )}
+                          {managed && (job.state === "failed" || job.state === "cancelled") && (
+                            <>
+                              <Button variant="outline" size="sm" onClick={() => retry.mutate(job.id)}>
+                                Retry
+                              </Button>
+                              <Button variant="ghost" size="sm" onClick={() => remove.mutate(job.id)}>
+                                Remove
+                              </Button>
+                            </>
+                          )}
+                          {managed && job.state === "succeeded" && (
+                            <UninstallButton
+                              job={job}
+                              busy={uninstall.isPending}
+                              onConfirm={() => uninstall.mutate(job)}
+                            />
+                          )}
+                        </JobRow>
+                      </li>
+                    );
+                  })}
                 </ul>
                 {uninstall.isError && (
                   <p role="alert" className="mt-2 text-xs text-destructive">

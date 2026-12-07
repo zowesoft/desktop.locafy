@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -14,6 +15,7 @@ type Service struct {
 	database   *sql.DB
 	root       string
 	supervisor *Supervisor
+	jobs       JobRecorder
 }
 
 // SupervisorOf returns the supervisor a services service drives. Project
@@ -23,10 +25,12 @@ func SupervisorOf(service *Service) *Supervisor {
 	return service.supervisor
 }
 
-// NewService returns a services service backed by database.
-func NewService(database *sql.DB) *Service {
+// NewService returns a services service backed by database. installJobs
+// records engine installs in the Downloads history; a nil recorder runs them
+// without a history row.
+func NewService(database *sql.DB, installJobs JobRecorder) *Service {
 	root, _ := DataRoot()
-	service := &Service{database: database, root: root}
+	service := &Service{database: database, root: root, jobs: installJobs}
 	service.supervisor = NewSupervisor(database, func(name string, data any) {
 		if app := application.Get(); app != nil {
 			app.Event.Emit(name, data)
@@ -43,8 +47,11 @@ func (s *Service) Catalogue() []Template {
 
 // InstallEngine downloads a service engine into Locafy's own engines folder,
 // so a machine that has never had it keeps a copy Locafy can run without PATH.
+// The install is a job in the Downloads history when a recorder is set.
 func (s *Service) InstallEngine(engine string) (Template, error) {
-	return InstallEngine(engine)
+	ctx, cancel := context.WithTimeout(context.Background(), engineInstallTimeout)
+	defer cancel()
+	return installEngine(ctx, defaultClient(), s.jobs, engine)
 }
 
 // List returns a project's services.

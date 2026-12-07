@@ -58,18 +58,29 @@ type release struct {
 	Assets  []releaseAsset `json:"assets"`
 }
 
-// InstallEngine downloads the newest build of a service engine into Locafy's
-// own engines folder, so the engine no longer depends on the machine having it
-// on PATH. The archive is verified against the vendor's published digest before
-// it is unpacked, the same rule the runtime installer follows.
-func InstallEngine(engine string) (Template, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), engineInstallTimeout)
-	defer cancel()
-	return installEngine(ctx, defaultClient(), engine)
+// JobRecorder records an engine install in the Downloads history. The
+// downloads manager implements it, so an engine install leaves the same job
+// row, progress and outcome a runtime install does.
+type JobRecorder interface {
+	RunJob(ctx context.Context, kindID string, label string, targetDir string, work downloads.Work) (downloads.Job, error)
 }
 
-// installEngine is the seam the service binding and the tests share.
-func installEngine(ctx context.Context, client *http.Client, engine string) (Template, error) {
+// engineLabel names an engine in the history before its version is known; the
+// running job renames itself once the vendor's release is read.
+func engineLabel(engine string) string {
+	switch engine {
+	case EngineMailpit:
+		return "Mailpit"
+	}
+	return engine
+}
+
+// installEngine downloads the newest build of a service engine into Locafy's
+// own engines folder, so the engine no longer depends on the machine having it
+// on PATH. The archive is verified against the vendor's published digest before
+// it is unpacked, the same rule the runtime installer follows. When a recorder
+// is given, the install is a job in the Downloads history.
+func installEngine(ctx context.Context, client *http.Client, recorder JobRecorder, engine string) (Template, error) {
 	root, err := enginesRoot()
 	if err != nil {
 		return Template{}, err
@@ -78,17 +89,39 @@ func installEngine(ctx context.Context, client *http.Client, engine string) (Tem
 	installMu.Lock()
 	defer installMu.Unlock()
 
+	if recorder != nil {
+		installed := Template{}
+		finished, runErr := recorder.RunJob(ctx, engine, engineLabel(engine), root,
+			func(workCtx context.Context, job downloads.JobHandle) error {
+				template, err := runInstall(workCtx, client, engine, root, job)
+				installed = template
+				return err
+			})
+		if runErr != nil {
+			return installed, runErr
+		}
+		if finished.State != downloads.StateSucceeded {
+			return installed, fmt.Errorf("the install job ended as %s", finished.State)
+		}
+		return installed, nil
+	}
+
+	return runInstall(ctx, client, engine, root, downloads.JobHandle{})
+}
+
+// runInstall performs one engine's install and reports what discovery finds
+// afterwards, so the caller sees what the machine can run rather than what the
+// installer believes it wrote.
+func runInstall(ctx context.Context, client *http.Client, engine string, root string, job downloads.JobHandle) (Template, error) {
 	switch engine {
 	case EngineMailpit:
-		if err := installMailpit(ctx, client, root); err != nil {
+		if err := installMailpit(ctx, client, root, job); err != nil {
 			return Template{}, err
 		}
 	default:
 		return Template{}, ErrUnknownEngine
 	}
 
-	// The catalogue re-runs discovery, so what is returned is what the machine
-	// can actually run now rather than what the installer believes it wrote.
 	template, known := templateFor(engine)
 	if !known {
 		return Template{}, ErrUnknownEngine
@@ -105,18 +138,19 @@ func defaultClient() *http.Client {
 
 // installMailpit fetches the newest release, checks the asset against GitHub's
 // sha256 and unpacks it under <engines>/mailpit/<version>.
-func installMailpit(ctx context.Context, client *http.Client, root string) error {
+func installMailpit(ctx context.Context, client *http.Client, root string, job downloads.JobHandle) error {
 	version, asset, err := mailpitBuild(ctx, client)
 	if err != nil {
 		return err
 	}
+	job.Rename("Mailpit " + version)
 
 	target := filepath.Join(root, EngineMailpit, version)
 	if _, err := os.Stat(filepath.Join(target, executable("mailpit"))); err == nil {
 		return nil
 	}
 
-	archive, cleanup, err := downloadArchive(ctx, client, asset)
+	archive, cleanup, err := downloadArchive(ctx, client, asset, job.Progress)
 	if err != nil {
 		return err
 	}
@@ -197,8 +231,9 @@ func archiveFormat(name string) string {
 	return "targz"
 }
 
-// downloadArchive streams the asset into a temporary file.
-func downloadArchive(ctx context.Context, client *http.Client, asset releaseAsset) (string, func(), error) {
+// downloadArchive streams the asset into a temporary file, reporting the bytes
+// done so the job row can show a real fraction.
+func downloadArchive(ctx context.Context, client *http.Client, asset releaseAsset, report func(done int64, total int64)) (string, func(), error) {
 	body, err := fetch(ctx, client, asset.URL)
 	if err != nil {
 		return "", nil, fmt.Errorf("download %s: %w", asset.Name, err)
@@ -209,10 +244,37 @@ func downloadArchive(ctx context.Context, client *http.Client, asset releaseAsse
 	if err != nil {
 		return "", nil, fmt.Errorf("make a temporary file: %w", err)
 	}
-	if _, err := io.Copy(temp, body); err != nil {
-		temp.Close()
-		os.Remove(temp.Name())
-		return "", nil, fmt.Errorf("download %s: %w", asset.Name, err)
+
+	// Progress is throttled: a row write per chunk would flood the view, so the
+	// counter is flushed at most a few times a second.
+	var written int64
+	var lastFlush time.Time
+	buffer := make([]byte, 64*1024)
+	for {
+		read, readErr := body.Read(buffer)
+		if read > 0 {
+			if _, err := temp.Write(buffer[:read]); err != nil {
+				temp.Close()
+				os.Remove(temp.Name())
+				return "", nil, fmt.Errorf("download %s: %w", asset.Name, err)
+			}
+			written += int64(read)
+			if report != nil && time.Since(lastFlush) > 250*time.Millisecond {
+				lastFlush = time.Now()
+				report(written, asset.Size)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			temp.Close()
+			os.Remove(temp.Name())
+			return "", nil, fmt.Errorf("download %s: %w", asset.Name, readErr)
+		}
+	}
+	if report != nil {
+		report(written, asset.Size)
 	}
 	if err := temp.Close(); err != nil {
 		os.Remove(temp.Name())

@@ -48,11 +48,12 @@ const EventJob = "downloads:jobs"
 // ErrNotFound, ErrRunning and ErrNotTerminal are the refusals the service
 // returns for jobs the caller names wrongly.
 var (
-	ErrNotFound    = errors.New("that install job does not exist")
-	ErrRunning     = errors.New("that install job is still running")
-	ErrNotTerminal = errors.New("only a finished job can be retried")
-	ErrNoInstall   = errors.New("Locafy has no installable for that runtime on this machine")
-	ErrInstalled   = errors.New("that version is already installed")
+	ErrNotFound     = errors.New("that install job does not exist")
+	ErrRunning      = errors.New("that install job is still running")
+	ErrNotTerminal  = errors.New("only a finished job can be retried")
+	ErrNoInstall    = errors.New("Locafy has no installable for that runtime on this machine")
+	ErrNotRetryable = errors.New("that install has nothing to retry; start it again from where it was offered")
+	ErrInstalled    = errors.New("that version is already installed")
 )
 
 // Manager runs install jobs in the background, one row per attempt, with a
@@ -120,6 +121,60 @@ func (m *Manager) start(installable Installable) (Job, error) {
 	}
 	m.spawn(job)
 	return job, nil
+}
+
+// Work is an install another part of the engine performs itself while the
+// downloads manager owns the history row, its progress and its outcome.
+type Work func(ctx context.Context, job JobHandle) error
+
+// JobHandle is what work in progress reports through. It is safe to use when
+// no manager is behind it, so an install can run without a history row.
+type JobHandle struct {
+	manager *Manager
+	id      string
+}
+
+// Progress records the bytes done out of the total the vendor published.
+func (h JobHandle) Progress(done int64, total int64) {
+	if h.manager == nil {
+		return
+	}
+	h.manager.setProgress(h.id, done, total)
+}
+
+// Rename gives the job its final label once the work knows the version.
+func (h JobHandle) Rename(label string) {
+	if h.manager == nil {
+		return
+	}
+	h.manager.rename(h.id, label)
+}
+
+// RunJob records a job row and runs work now, so an install another package
+// performs appears in the Downloads history with the same states, progress and
+// result as a runtime install. It returns the finished row and the work's error.
+func (m *Manager) RunJob(ctx context.Context, kindID string, label string, targetDir string, work Work) (Job, error) {
+	job, err := m.insertWorkJob(kindID, label, targetDir)
+	if err != nil {
+		return Job{}, err
+	}
+	m.setState(job.ID, StateRunning)
+
+	workErr := work(ctx, JobHandle{manager: m, id: job.ID})
+	switch {
+	case workErr == nil:
+		m.finish(job.ID, StateSucceeded)
+	case ctx.Err() != nil:
+		m.setState(job.ID, StateCancelled)
+	default:
+		m.fail(job.ID, workErr)
+	}
+
+	finished, err := m.Get(job.ID)
+	if err != nil {
+		return Job{}, err
+	}
+	return finished, workErr
 }
 
 // spawn runs a queued job in the background, marking it running first so a
