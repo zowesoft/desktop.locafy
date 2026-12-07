@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Events } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 
 import * as DownloadsService from "../../bindings/locafy.dev/desktop/internal/downloads/service";
 import type { Installable, Job, Update } from "../../bindings/locafy.dev/desktop/internal/downloads/models";
@@ -188,10 +189,7 @@ export function DownloadsScreen() {
             </section>
 
             {running.length > 0 && (
-              <section>
-                <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  In progress
-                </h2>
+              <FoldSection title="In progress">
                 <ul className="space-y-3">
                   {running.map((job) => (
                     <li key={job.id}>
@@ -203,14 +201,11 @@ export function DownloadsScreen() {
                     </li>
                   ))}
                 </ul>
-              </section>
+              </FoldSection>
             )}
 
             {finished.length > 0 && (
-              <section>
-                <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  History
-                </h2>
+              <FoldSection title="History">
                 <ul className="space-y-3">
                   {finished.map((job) => {
                     const managed = managedKinds.has(job.kindId);
@@ -249,7 +244,7 @@ export function DownloadsScreen() {
                     {String(uninstall.error)}
                   </p>
                 )}
-              </section>
+              </FoldSection>
             )}
 
             {entries.length === 0 && (
@@ -338,57 +333,102 @@ function RuntimeCard({
           : state === "missing"
             ? "Not installed"
             : "Checking…";
+  // Each card folds, so a long catalogue stays readable: the header keeps the
+  // runtime's name, its offered version and its state while the versions, the
+  // archive and the update note hide.
+  const [open, setOpen] = useState(true);
   return (
     <Card>
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between gap-2">
-          <CardTitle className="text-sm">{runtimeNames[group.kind] ?? group.kind}</CardTitle>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+            className="flex min-w-0 items-center gap-1.5 rounded-sm text-left hover:text-foreground"
+          >
+            {open ? (
+              <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <CardTitle className="text-sm">{runtimeNames[group.kind] ?? group.kind}</CardTitle>
+          </button>
           <Badge variant={state === "update" || state === "missing" ? "outline" : "secondary"}>{badge}</Badge>
         </div>
-        <p className="truncate text-[11px] text-muted-foreground">{title}</p>
+        <p className="truncate pl-5 text-[11px] text-muted-foreground">{title}</p>
       </CardHeader>
-      <CardContent className="pt-0">
-        <p className="mb-3 truncate font-mono text-[11px] text-muted-foreground" title={archive}>
-          {archive}
-        </p>
-        <ul className="space-y-1.5">
-          {versions.map((version) => {
-            const isOffered = version === offered;
-            const isInstalled = installed.includes(version);
-            const label =
-              !isOffered && isInstalled
-                ? "Installed"
-                : isOffered && outdated
-                  ? `Update to ${version}`
-                  : isInstalled
-                    ? "Installed"
-                    : `Install ${version}`;
-            return (
-              <li key={version} className="flex items-center gap-2">
-                <span className="font-mono text-xs">{version}</span>
-                {isOffered && <Badge variant="outline">Newest</Badge>}
-                <Button
-                  className="ml-auto"
-                  variant={isOffered && outdated ? "default" : "outline"}
-                  size="sm"
-                  disabled={busy || state === "checking" || isInstalled}
-                  onClick={() => onInstall(version)}
-                >
-                  {label}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-        {outdated && update ? (
-          <p className="mt-2 text-[11px] text-muted-foreground">
-            {update.installed} is installed at{" "}
-            <span className="break-all font-mono">{update.targetDir}</span>. Updating adds {offered}{" "}
-            beside it; remove the older copy from the history below when it is no longer in use.
+      {open && (
+        <CardContent className="pt-0">
+          <p className="mb-3 truncate font-mono text-[11px] text-muted-foreground" title={archive}>
+            {archive}
           </p>
-        ) : null}
-      </CardContent>
+          <ul className="space-y-1.5">
+            {versions.map((version) => {
+              const isOffered = version === offered;
+              const isInstalled = installed.includes(version);
+              const label =
+                !isOffered && isInstalled
+                  ? "Installed"
+                  : isOffered && outdated
+                    ? `Update to ${version}`
+                    : isInstalled
+                      ? "Installed"
+                      : `Install ${version}`;
+              return (
+                <li key={version} className="flex items-center gap-2">
+                  <span className="font-mono text-xs">{version}</span>
+                  {isOffered && <Badge variant="outline">Newest</Badge>}
+                  <Button
+                    className="ml-auto"
+                    variant={isOffered && outdated ? "default" : "outline"}
+                    size="sm"
+                    disabled={busy || state === "checking" || isInstalled}
+                    onClick={() => onInstall(version)}
+                  >
+                    {label}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+          {outdated && update ? (
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              {update.installed} is installed at{" "}
+              <span className="break-all font-mono">{update.targetDir}</span>. Updating adds {offered}{" "}
+              beside it; remove the older copy from the history below when it is no longer in use.
+            </p>
+          ) : null}
+        </CardContent>
+      )}
     </Card>
+  );
+}
+
+/* A section of the screen the operator can fold away: the heading stays, the
+ * rows hide. History grows without bound, so it must not push the catalogue
+ * off the screen. */
+function FoldSection({ title, children }: { title: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section>
+      <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="inline-flex items-center gap-1.5 rounded-sm hover:text-foreground"
+        >
+          {open ? (
+            <ChevronDown aria-hidden className="size-3.5" />
+          ) : (
+            <ChevronRight aria-hidden className="size-3.5" />
+          )}
+          {title}
+        </button>
+      </h2>
+      {open && children}
+    </section>
   );
 }
 

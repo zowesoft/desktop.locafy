@@ -102,6 +102,7 @@ beforeEach(() => {
   vi.mocked(DownloadsService.Uninstall).mockResolvedValue(job().targetDir);
   vi.mocked(DownloadsService.Updates).mockReset();
   vi.mocked(DownloadsService.Updates).mockResolvedValue([update()]);
+
 });
 
 describe("DownloadsScreen", () => {
@@ -296,5 +297,30 @@ describe("DownloadsScreen", () => {
 
     expect(await screen.findByText(/The catalogue has nothing for this machine yet/)).toBeInTheDocument();
     expect(screen.getByText(/Nothing has been installed yet/)).toBeInTheDocument();
+  });
+
+  it("folds a runtime card and the history away", async () => {
+    const user = userEvent.setup();
+    vi.mocked(DownloadsService.List).mockResolvedValue([job()]);
+
+    renderWithQuery(<DownloadsScreen />);
+
+    // A card folds its versions and archive away, keeping its name and state.
+    const card = await screen.findByRole("button", { name: "Node.js" });
+    expect(card).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Install 22.14.0" })).toBeInTheDocument();
+    await user.click(card);
+    expect(card).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Install 22.14.0" })).not.toBeInTheDocument();
+    expect(screen.getByText("Not installed")).toBeInTheDocument();
+
+    // The history folds under its heading, so old rows stop pushing the
+    // catalogue down.
+    const history = await screen.findByRole("button", { name: "History" });
+    expect(screen.getByRole("button", { name: "Uninstall" })).toBeInTheDocument();
+    await user.click(history);
+    expect(history).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Uninstall" })).not.toBeInTheDocument();
+    expect(screen.getByText("History")).toBeInTheDocument();
   });
 });
