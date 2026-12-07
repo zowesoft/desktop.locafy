@@ -160,7 +160,10 @@ export function DownloadsScreen() {
                   knows.
                 </p>
               )}
-              <div className="grid gap-3 sm:grid-cols-2">
+              {/* items-start keeps each card its own height: a grid row stretches
+                  its items to the tallest one, which would leave a folded card
+                  as tall as the card beside it. */}
+              <div className="grid items-start gap-3 sm:grid-cols-2">
                 {runtimeGroups(installables.data ?? []).map((group) => (
                   <RuntimeCard
                     key={group.kind}
