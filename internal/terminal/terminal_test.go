@@ -1,16 +1,21 @@
 package terminal
 
 import (
+	"database/sql"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/process"
+	"locafy.dev/desktop/internal/projects"
+	"locafy.dev/desktop/internal/settings"
 )
 
 // fakeProcess is a session that never produces output until it is closed, so a
@@ -304,5 +309,104 @@ func TestProfilesListTheMachineShells(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" && !seen["command-prompt"] {
 		t.Fatalf("the profile list %v does not include Command Prompt", seen)
+	}
+}
+
+// terminalDatabase is a migrated database, so a manager can keep its notes
+// between sessions the way a running engine does.
+func terminalDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	database, err := db.Open(filepath.Join(t.TempDir(), "locafy.db"))
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := db.Migrate(database); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return database
+}
+
+// A tab reopens with the shell last chosen for its surface: the global tab and
+// each project keep their own choice.
+func TestStartReopensWithTheLastChosenProfile(t *testing.T) {
+	stubProfiles(t,
+		Profile{ID: "one", Name: "First shell", Command: "fake-shell", Default: true},
+		Profile{ID: "two", Name: "Second shell", Command: "other-shell"},
+	)
+	previousPTY := startPTY
+	t.Cleanup(func() { startPTY = previousPTY })
+	startPTY = func(spec Spec) (Process, error) { return newFakeProcess(), nil }
+
+	database := terminalDatabase(t)
+	manager := NewManager(database, nil)
+	t.Cleanup(manager.StopAll)
+
+	if _, err := manager.Start(ScopeGlobal, "", "two"); err != nil {
+		t.Fatalf("start with the chosen shell: %v", err)
+	}
+	reopened, err := manager.Start(ScopeGlobal, "", "")
+	if err != nil {
+		t.Fatalf("start with no choice: %v", err)
+	}
+	if reopened.ProfileID != "two" || reopened.Shell != "other-shell" {
+		t.Fatalf("reopened = %+v, want the global tab's last choice", reopened)
+	}
+
+	project, err := projects.Create(database, t.TempDir(), "Remembers shells")
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	fresh, err := manager.Start(ScopeProject, project.ID, "")
+	if err != nil {
+		t.Fatalf("start a project tab: %v", err)
+	}
+	if fresh.ProfileID != "one" {
+		t.Fatalf("profile = %q, want the default for a project with no choice", fresh.ProfileID)
+	}
+
+	if _, err := manager.Start(ScopeProject, project.ID, "two"); err != nil {
+		t.Fatalf("choose a project shell: %v", err)
+	}
+	again, err := manager.Start(ScopeProject, project.ID, "")
+	if err != nil {
+		t.Fatalf("reopen the project tab: %v", err)
+	}
+	if again.ProfileID != "two" {
+		t.Fatalf("profile = %q, want the project's last choice", again.ProfileID)
+	}
+	stillGlobal, err := manager.Start(ScopeGlobal, "", "")
+	if err != nil {
+		t.Fatalf("reopen the global tab: %v", err)
+	}
+	if stillGlobal.ProfileID != "two" {
+		t.Fatalf("profile = %q, want the global choice left alone", stillGlobal.ProfileID)
+	}
+}
+
+// A remembered shell that is no longer on this machine falls back to the
+// default instead of leaving the tab with an error.
+func TestStartFallsBackWhenTheRememberedProfileIsGone(t *testing.T) {
+	stubProfiles(t,
+		Profile{ID: "one", Name: "First shell", Command: "fake-shell", Default: true},
+		Profile{ID: "two", Name: "Second shell", Command: "other-shell"},
+	)
+	previousPTY := startPTY
+	t.Cleanup(func() { startPTY = previousPTY })
+	startPTY = func(spec Spec) (Process, error) { return newFakeProcess(), nil }
+
+	database := terminalDatabase(t)
+	if err := settings.SetString(database, profileSettingKey(ScopeGlobal, ""), "uninstalled-shell"); err != nil {
+		t.Fatalf("store a stale choice: %v", err)
+	}
+
+	manager := NewManager(database, nil)
+	t.Cleanup(manager.StopAll)
+	session, err := manager.Start(ScopeGlobal, "", "")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if session.ProfileID != "one" {
+		t.Fatalf("profile = %q, want the default when the chosen shell is gone", session.ProfileID)
 	}
 }

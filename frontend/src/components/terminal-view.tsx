@@ -33,7 +33,8 @@ export function TerminalView({ scope, projectID = "", className }: Props) {
   const [generation, setGeneration] = useState(0);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [selectedProfile, setSelectedProfile] = useState("");
-  // The profile the next session starts with; empty means the machine default.
+  // The profile the next session starts with. Empty asks the engine for the
+  // shell this surface last opened with, and the default when none was chosen.
   const profileRef = useRef("");
 
   useEffect(() => {
@@ -41,11 +42,7 @@ export function TerminalView({ scope, projectID = "", className }: Props) {
     TerminalService.Profiles()
       .then((found) => {
         if (cancelled) return;
-        const list = found ?? [];
-        setProfiles(list);
-        const fallback = list.find((candidate) => candidate.default)?.id ?? list[0]?.id ?? "";
-        setSelectedProfile((current) => current || fallback);
-        if (!profileRef.current) profileRef.current = fallback;
+        setProfiles(found ?? []);
       })
       .catch(() => undefined);
     return () => {
@@ -128,6 +125,10 @@ export function TerminalView({ scope, projectID = "", className }: Props) {
           return;
         }
         sessionID = session.id;
+        // The engine answers which shell actually started: the remembered one,
+        // or the default when this surface has no choice yet.
+        setSelectedProfile(session.profileId);
+        profileRef.current = session.profileId;
         // Tell the emulator which console is behind the session: xterm.js keeps
         // ConPTY's screen in its scrollback only when it knows the backend and
         // build (VS Code does the same).

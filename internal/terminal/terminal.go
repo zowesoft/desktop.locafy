@@ -17,6 +17,7 @@ import (
 	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/process"
 	"locafy.dev/desktop/internal/projects"
+	"locafy.dev/desktop/internal/settings"
 )
 
 // The surfaces a session can be opened from.
@@ -105,10 +106,11 @@ func NewManager(database *sql.DB, emit func(string, any)) *Manager {
 }
 
 // Start opens one session for a surface: the user's home directory for a
-// global tab, the project's root for a project tab. An empty profileID means
-// the machine's default shell, which is what a tab opens with.
+// global tab, the project's root for a project tab. An empty profileID starts
+// the shell last chosen for that surface, or the machine's default when none
+// was chosen, so reopening a tab does not forget the operator's choice.
 func (m *Manager) Start(scope string, projectID string, profileID string) (Session, error) {
-	profile, err := profile(profileID)
+	profile, err := m.profileFor(scope, projectID, profileID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -290,6 +292,62 @@ func (m *Manager) emitEvent(name string, data any) {
 	if m.emit != nil {
 		m.emit(name, data)
 	}
+}
+
+// profileSettingPrefix keys the shell a surface last chose. The global tab and
+// each project keep their own choice.
+const profileSettingPrefix = "terminal.profile."
+
+// profileSettingKey names the setting that holds one surface's last choice.
+func profileSettingKey(scope string, projectID string) string {
+	if scope == ScopeProject {
+		return profileSettingPrefix + "project." + projectID
+	}
+	return profileSettingPrefix + "global"
+}
+
+// profileFor picks the shell a tab opens with: the one asked for, the one last
+// chosen for this surface, or the machine's default. Only an explicit choice is
+// remembered; a tab that asks for nothing keeps the stored choice.
+func (m *Manager) profileFor(scope string, projectID string, requested string) (Profile, error) {
+	if requested != "" {
+		chosen, err := profile(requested)
+		if err != nil {
+			return Profile{}, err
+		}
+		m.rememberProfile(scope, projectID, chosen.ID)
+		return chosen, nil
+	}
+	if stored := m.storedProfile(scope, projectID); stored != "" {
+		if chosen, err := profile(stored); err == nil {
+			return chosen, nil
+		}
+		// The chosen shell is gone from this machine; the default opens instead
+		// of failing the tab.
+	}
+	return profile("")
+}
+
+// storedProfile reads the shell a surface last opened with.
+func (m *Manager) storedProfile(scope string, projectID string) string {
+	if m.database == nil {
+		return ""
+	}
+	value, err := settings.String(m.database, profileSettingKey(scope, projectID))
+	if err != nil {
+		return ""
+	}
+	return value
+}
+
+// rememberProfile records a choice so the next tab for this surface opens the
+// same shell. A stored row that cannot be written is not worth failing a tab
+// over; the session still starts.
+func (m *Manager) rememberProfile(scope string, projectID string, profileID string) {
+	if m.database == nil || profileID == "" {
+		return
+	}
+	_ = settings.SetString(m.database, profileSettingKey(scope, projectID), profileID)
 }
 
 // profile picks the shell to start: the one asked for, or this machine's
