@@ -298,3 +298,9 @@ func (p *conptyProcess) Wait() (int, error) {
 		}
 	}
 }
+
+// windowsBuildNumber names the build ConPTY's behaviour depends on, so the
+// emulator can pick the right scrollback rules for this session.
+func windowsBuildNumber() int {
+	return int(windows.RtlGetVersion().BuildNumber)
+}

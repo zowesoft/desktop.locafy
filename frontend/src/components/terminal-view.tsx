@@ -128,6 +128,12 @@ export function TerminalView({ scope, projectID = "", className }: Props) {
           return;
         }
         sessionID = session.id;
+        // Tell the emulator which console is behind the session: xterm.js keeps
+        // ConPTY's screen in its scrollback only when it knows the backend and
+        // build (VS Code does the same).
+        if (session.windowsBuild > 0) {
+          terminal.options.windowsPty = { backend: "conpty", buildNumber: session.windowsBuild };
+        }
         // ConPTY repaints and clears the screen when it attaches, so this goes
         // above the terminal rather than into the buffer.
         setStarted({ shell: session.description, directory: session.directory });
@@ -166,7 +172,7 @@ export function TerminalView({ scope, projectID = "", className }: Props) {
   }, [scope, projectID, generation]);
 
   return (
-    <div className={className}>
+    <div className={`flex min-h-0 flex-col ${className ?? ""}`}>
       {started && (
         <div className="flex items-center justify-between gap-3 border-b border-border px-2 py-0.5 text-[11px] text-muted-foreground">
           <span className="truncate font-mono">{started.directory}</span>
@@ -197,7 +203,11 @@ export function TerminalView({ scope, projectID = "", className }: Props) {
           {error}
         </p>
       )}
-      <div ref={host} className="h-full w-full bg-[#0D0D12] px-2 py-2" />
+      {/* The emulator is pinned to the card instead of sizing it: a terminal
+          that grows its container loses its own scrollback viewport. */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div ref={host} className="absolute inset-0 bg-[#0D0D12] px-2 py-2" />
+      </div>
       {exit && !error && (
         <p className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
           The shell exited with code {exit.code}. Press Enter to start a new session.

@@ -37,4 +37,10 @@ export interface Session {
     "description": string;
     "directory": string;
     "pid": number;
+
+    /**
+     * WindowsBuild is the Windows build number (0 elsewhere), so xterm.js can
+     * apply its ConPTY behaviour to this session's scrollback.
+     */
+    "windowsBuild": number;
 }

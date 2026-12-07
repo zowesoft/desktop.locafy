@@ -50,6 +50,9 @@ type Session struct {
 	Description string `json:"description"`
 	Directory   string `json:"directory"`
 	PID         int    `json:"pid"`
+	// WindowsBuild is the Windows build number (0 elsewhere), so xterm.js can
+	// apply its ConPTY behaviour to this session's scrollback.
+	WindowsBuild int `json:"windowsBuild"`
 }
 
 // Spec describes one shell to start: the program, its arguments (empty in
@@ -131,14 +134,15 @@ func (m *Manager) Start(scope string, projectID string, profileID string) (Sessi
 	}
 
 	info := Session{
-		ID:          db.NewID(),
-		Scope:       scope,
-		ProjectID:   projectID,
-		ProfileID:   profile.ID,
-		Shell:       profile.Command,
-		Description: profile.Name,
-		Directory:   directory,
-		PID:         ptyProcess.Pid(),
+		ID:           db.NewID(),
+		Scope:        scope,
+		ProjectID:    projectID,
+		ProfileID:    profile.ID,
+		Shell:        profile.Command,
+		Description:  profile.Name,
+		Directory:    directory,
+		PID:          ptyProcess.Pid(),
+		WindowsBuild: windowsBuildNumber(),
 	}
 
 	m.mu.Lock()

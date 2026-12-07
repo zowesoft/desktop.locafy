@@ -57,3 +57,8 @@ func (p *unixProcess) Wait() (int, error) {
 	}
 	return 0, err
 }
+
+// windowsBuildNumber is zero off Windows: there is no ConPTY to account for.
+func windowsBuildNumber() int {
+	return 0
+}
