@@ -233,3 +233,24 @@ The ConPTY floor is enforced rather than assumed: `conpty.IsConPtyAvailable()`
 is checked before a session starts, and a machine below Windows 10 1809 gets a
 stated refusal naming the version. Nothing was written to support a pre-ConPTY
 fallback, as the record decided.
+
+### Follow-up 2026-12-02 — the shell is a choice, not only a default
+
+The operator asked for the profile picker VS Code offers: switching a tab
+between PowerShell, Command Prompt, WSL and any other shell installed on the
+machine. The record's shell order still decides what a fresh tab opens with,
+but it is no longer the only shell a tab can run.
+
+`terminal.Profiles` discovers what this machine has and returns it best first:
+PowerShell 7 (`pwsh.exe` on PATH or in its install folder), Windows PowerShell,
+Command Prompt, Git Bash (the Git for Windows `bash.exe`, run `--login -i`) and
+Nushell when installed. macOS and Linux offer `$SHELL` first, then Zsh, Bash,
+fish and sh. WSL distributions are knowingly left out for now: `wsl.exe` starts
+on the pseudo-console but prints nothing — with the console window hidden or
+shown, and with an inherited or an explicit environment — so a distro would
+open a tab with no prompt. That is recorded as an open issue rather than
+shipped as a choice that cannot work. `Start` takes a profile id, an empty id still means the default, and a
+request for a shell that has since been uninstalled is refused with
+`ErrNoProfile` rather than silently starting a different one. Switching a tab
+ends the old session with the same close rule and starts the chosen shell in
+the same directory.

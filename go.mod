@@ -3,7 +3,6 @@ module locafy.dev/desktop
 go 1.26.0
 
 require (
-	github.com/UserExistsError/conpty v0.1.4
 	github.com/adrg/xdg v0.5.3
 	github.com/creack/pty v1.1.24
 	github.com/google/uuid v1.6.0

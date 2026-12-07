@@ -10,9 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -46,8 +43,9 @@ type Session struct {
 	ID        string `json:"id"`
 	Scope     string `json:"scope"`
 	ProjectID string `json:"projectId"`
-	// Shell is the program that was started, and Description says why it was
-	// chosen; the tab writes both on its first line.
+	// ProfileID names the shell the operator chose; Shell is the program it
+	// started and Description is the profile's name for the tab's status line.
+	ProfileID   string `json:"profileId"`
 	Shell       string `json:"shell"`
 	Description string `json:"description"`
 	Directory   string `json:"directory"`
@@ -78,9 +76,6 @@ type Process interface {
 // startPTY opens a shell on a pseudo-terminal; it is the platform seam.
 var startPTY = platformStart
 
-// resolveShell finds the shell to run; it is a seam so a test describes one.
-var resolveShell = discoverShell
-
 // closeGrace is how long a closing session's shell is given to exit after its
 // pseudo-terminal is closed before its process tree is terminated (ADR-0013).
 var closeGrace = 2 * time.Second
@@ -107,9 +102,10 @@ func NewManager(database *sql.DB, emit func(string, any)) *Manager {
 }
 
 // Start opens one session for a surface: the user's home directory for a
-// global tab, the project's root for a project tab.
-func (m *Manager) Start(scope string, projectID string) (Session, error) {
-	shell, err := resolveShell()
+// global tab, the project's root for a project tab. An empty profileID means
+// the machine's default shell, which is what a tab opens with.
+func (m *Manager) Start(scope string, projectID string, profileID string) (Session, error) {
+	profile, err := profile(profileID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -119,7 +115,8 @@ func (m *Manager) Start(scope string, projectID string) (Session, error) {
 	}
 
 	spec := Spec{
-		Command: shell.Command,
+		Command: profile.Command,
+		Args:    profile.Args,
 		Dir:     directory,
 		// The engine's own environment plus the same local CA every process
 		// Locafy starts receives, so curl inside the tab trusts local HTTPS
@@ -137,8 +134,9 @@ func (m *Manager) Start(scope string, projectID string) (Session, error) {
 		ID:          db.NewID(),
 		Scope:       scope,
 		ProjectID:   projectID,
-		Shell:       shell.Command,
-		Description: shell.Description,
+		ProfileID:   profile.ID,
+		Shell:       profile.Command,
+		Description: profile.Name,
 		Directory:   directory,
 		PID:         ptyProcess.Pid(),
 	}
@@ -290,39 +288,25 @@ func (m *Manager) emitEvent(name string, data any) {
 	}
 }
 
-// Shell is the program a session starts, with the reason it was chosen.
-type Shell struct {
-	Command     string
-	Description string
-}
-
-// discoverShell resolves the shell to run: pwsh, then powershell, then the
-// machine's COMSPEC on Windows; the login shell from $SHELL, then /bin/sh,
-// elsewhere. Locafy does not assume zsh or bash.
-func discoverShell() (Shell, error) {
-	if runtime.GOOS == "windows" {
-		for _, name := range []string{"pwsh.exe", "powershell.exe"} {
-			if path, err := exec.LookPath(name); err == nil {
-				return Shell{Command: path, Description: "Windows shell: " + name + " (found on PATH)"}, nil
+// profile picks the shell to start: the one asked for, or this machine's
+// default when a tab opens.
+func profile(id string) (Profile, error) {
+	profiles := profileSource()
+	if len(profiles) == 0 {
+		return Profile{}, fmt.Errorf("%w: no shell was found on this machine", ErrNoShell)
+	}
+	if id == "" {
+		for _, candidate := range profiles {
+			if candidate.Default {
+				return candidate, nil
 			}
 		}
-		if comspec := strings.TrimSpace(os.Getenv("COMSPEC")); comspec != "" {
-			if info, err := os.Stat(comspec); err == nil && !info.IsDir() {
-				return Shell{Command: comspec, Description: "Windows shell: COMSPEC (" + comspec + ")"}, nil
-			}
-		}
-		return Shell{}, fmt.Errorf("%w: looked for pwsh.exe, powershell.exe and COMSPEC", ErrNoShell)
+		return profiles[0], nil
 	}
-
-	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
-		if info, err := os.Stat(shell); err == nil && !info.IsDir() {
-			return Shell{Command: shell, Description: "Login shell: $SHELL"}, nil
+	for _, candidate := range profiles {
+		if candidate.ID == id {
+			return candidate, nil
 		}
 	}
-	for _, candidate := range []string{"/bin/sh", "/usr/bin/sh"} {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return Shell{Command: candidate, Description: "Fallback shell: " + candidate}, nil
-		}
-	}
-	return Shell{}, fmt.Errorf("%w: $SHELL did not resolve and /bin/sh is missing", ErrNoShell)
+	return Profile{}, fmt.Errorf("%w: %s", ErrNoProfile, id)
 }

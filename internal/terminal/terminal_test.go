@@ -35,13 +35,21 @@ func (f *fakeProcess) Resize(cols uint16, rows uint16) error { return nil }
 func (f *fakeProcess) Wait() (int, error)                    { return 0, nil }
 func (f *fakeProcess) Pid() int                              { return 4242 }
 
-func TestStartUsesTheResolvedShellAndTheHomeDirectory(t *testing.T) {
-	previousShell, previousPTY := resolveShell, startPTY
-	t.Cleanup(func() { resolveShell, startPTY = previousShell, previousPTY })
+// stubProfiles replaces this machine's shells with the given list for one test.
+func stubProfiles(t *testing.T, profiles ...Profile) {
+	t.Helper()
+	previous := profileSource
+	profileSource = func() []Profile { return profiles }
+	t.Cleanup(func() { profileSource = previous })
+}
 
-	resolveShell = func() (Shell, error) {
-		return Shell{Command: "fake-shell", Description: "test shell"}, nil
-	}
+func TestStartUsesTheDefaultProfileAndTheHomeDirectory(t *testing.T) {
+	stubProfiles(t,
+		Profile{ID: "one", Name: "First shell", Command: "fake-shell", Default: true},
+		Profile{ID: "two", Name: "Second shell", Command: "other-shell"},
+	)
+	previousPTY := startPTY
+	t.Cleanup(func() { startPTY = previousPTY })
 	var started Spec
 	startPTY = func(spec Spec) (Process, error) {
 		started = spec
@@ -49,14 +57,17 @@ func TestStartUsesTheResolvedShellAndTheHomeDirectory(t *testing.T) {
 	}
 
 	manager := NewManager(nil, nil)
-	session, err := manager.Start(ScopeGlobal, "")
+	session, err := manager.Start(ScopeGlobal, "", "")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(manager.StopAll)
 
 	if started.Command != "fake-shell" || session.Shell != "fake-shell" {
-		t.Fatalf("shell = %q / %q, want the resolved shell", started.Command, session.Shell)
+		t.Fatalf("shell = %q / %q, want the default profile's shell", started.Command, session.Shell)
+	}
+	if session.ProfileID != "one" || session.Description != "First shell" {
+		t.Fatalf("session = %+v, want the default profile named", session)
 	}
 	home, _ := os.UserHomeDir()
 	if started.Dir != home || session.Directory != home {
@@ -70,25 +81,55 @@ func TestStartUsesTheResolvedShellAndTheHomeDirectory(t *testing.T) {
 	}
 }
 
-func TestStartReportsAMissingShell(t *testing.T) {
-	previousShell := resolveShell
-	t.Cleanup(func() { resolveShell = previousShell })
-	resolveShell = func() (Shell, error) { return Shell{}, ErrNoShell }
+func TestStartUsesTheChosenProfile(t *testing.T) {
+	stubProfiles(t,
+		Profile{ID: "one", Name: "First shell", Command: "fake-shell", Default: true},
+		Profile{ID: "two", Name: "Second shell", Command: "other-shell", Args: []string{"--login", "-i"}},
+	)
+	previousPTY := startPTY
+	t.Cleanup(func() { startPTY = previousPTY })
+	var started Spec
+	startPTY = func(spec Spec) (Process, error) {
+		started = spec
+		return newFakeProcess(), nil
+	}
 
 	manager := NewManager(nil, nil)
-	if _, err := manager.Start(ScopeGlobal, ""); !errors.Is(err, ErrNoShell) {
+	session, err := manager.Start(ScopeGlobal, "", "two")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(manager.StopAll)
+
+	if started.Command != "other-shell" || len(started.Args) != 2 || started.Args[0] != "--login" {
+		t.Fatalf("started = %+v, want the chosen profile and its arguments", started)
+	}
+	if session.ProfileID != "two" {
+		t.Fatalf("profile = %q, want two", session.ProfileID)
+	}
+
+	if _, err := manager.Start(ScopeGlobal, "", "gone"); !errors.Is(err, ErrNoProfile) {
+		t.Fatalf("err = %v, want the missing-profile refusal", err)
+	}
+}
+
+func TestStartReportsAMissingShell(t *testing.T) {
+	stubProfiles(t)
+
+	manager := NewManager(nil, nil)
+	if _, err := manager.Start(ScopeGlobal, "", ""); !errors.Is(err, ErrNoShell) {
 		t.Fatalf("err = %v, want the missing-shell refusal", err)
 	}
 }
 
 func TestWriteAndResizeNameTheSession(t *testing.T) {
-	previousShell, previousPTY := resolveShell, startPTY
-	t.Cleanup(func() { resolveShell, startPTY = previousShell, previousPTY })
-	resolveShell = func() (Shell, error) { return Shell{Command: "fake-shell"}, nil }
+	stubProfiles(t, Profile{ID: "one", Name: "Shell", Command: "fake-shell", Default: true})
+	previousPTY := startPTY
+	t.Cleanup(func() { startPTY = previousPTY })
 	startPTY = func(spec Spec) (Process, error) { return newFakeProcess(), nil }
 
 	manager := NewManager(nil, nil)
-	session, err := manager.Start(ScopeGlobal, "")
+	session, err := manager.Start(ScopeGlobal, "", "")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -114,18 +155,10 @@ func TestWriteAndResizeNameTheSession(t *testing.T) {
 // Closing a session really ends the shell Locafy started, using its process
 // tree — the rule a quit depends on.
 func TestCloseEndsTheRealShell(t *testing.T) {
-	shell, err := discoverShell()
-	if err != nil {
-		t.Skipf("no shell on this machine: %v", err)
-	}
-	previousShell := resolveShell
-	t.Cleanup(func() { resolveShell = previousShell })
-	resolveShell = func() (Shell, error) { return shell, nil }
-
 	manager := NewManager(nil, nil)
-	session, err := manager.Start(ScopeGlobal, "")
-	if errors.Is(err, ErrUnsupported) {
-		t.Skipf("this machine has no pseudo-console: %v", err)
+	session, err := manager.Start(ScopeGlobal, "", "")
+	if errors.Is(err, ErrUnsupported) || errors.Is(err, ErrNoShell) {
+		t.Skipf("this machine cannot start a shell: %v", err)
 	}
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -143,6 +176,41 @@ func TestCloseEndsTheRealShell(t *testing.T) {
 	}
 	if process.Alive(session.PID) {
 		t.Fatalf("the shell %d outlived its session", session.PID)
+	}
+}
+
+// Quitting Locafy ends every session, so no shell outlives the engine.
+func TestStopAllEndsEverySession(t *testing.T) {
+	stubProfiles(t, Profile{ID: "one", Name: "Shell", Command: "fake-shell", Default: true})
+	previousPTY := startPTY
+	t.Cleanup(func() { startPTY = previousPTY })
+
+	started := make(chan *fakeProcess, 2)
+	startPTY = func(spec Spec) (Process, error) {
+		process := newFakeProcess()
+		started <- process
+		return process, nil
+	}
+
+	manager := NewManager(nil, nil)
+	for range 2 {
+		if _, err := manager.Start(ScopeGlobal, "", ""); err != nil {
+			t.Fatalf("start: %v", err)
+		}
+	}
+	manager.StopAll()
+
+	for range 2 {
+		select {
+		case ptyProcess := <-started:
+			select {
+			case <-ptyProcess.closed:
+			case <-time.After(time.Second):
+				t.Fatal("a session was left open after StopAll")
+			}
+		default:
+			t.Fatal("startPTY was not called twice")
+		}
 	}
 }
 
@@ -206,50 +274,35 @@ func TestPseudoTerminalRunsACommandAndReportsItsExit(t *testing.T) {
 	}
 }
 
-// Quitting Locafy ends every session, so no shell outlives the engine.
-func TestStopAllEndsEverySession(t *testing.T) {
-	previousShell, previousPTY := resolveShell, startPTY
-	t.Cleanup(func() { resolveShell, startPTY = previousShell, previousPTY })
-	resolveShell = func() (Shell, error) { return Shell{Command: "fake-shell"}, nil }
-
-	started := make(chan *fakeProcess, 2)
-	startPTY = func(spec Spec) (Process, error) {
-		process := newFakeProcess()
-		started <- process
-		return process, nil
+// The list this machine offers is real: every profile names a program that
+// exists, exactly one is the default, and the ids are unique.
+func TestProfilesListTheMachineShells(t *testing.T) {
+	profiles := DiscoverProfiles()
+	if len(profiles) == 0 {
+		t.Skip("this machine has no shell to offer")
 	}
 
-	manager := NewManager(nil, nil)
-	for range 2 {
-		if _, err := manager.Start(ScopeGlobal, ""); err != nil {
-			t.Fatalf("start: %v", err)
+	seen := map[string]bool{}
+	defaults := 0
+	for _, profile := range profiles {
+		if profile.ID == "" || profile.Name == "" {
+			t.Fatalf("profile %+v has no id or name", profile)
+		}
+		if seen[profile.ID] {
+			t.Fatalf("profile id %q was listed twice", profile.ID)
+		}
+		seen[profile.ID] = true
+		if _, err := os.Stat(profile.Command); err != nil {
+			t.Fatalf("profile %q names %q, which does not exist: %v", profile.ID, profile.Command, err)
+		}
+		if profile.Default {
+			defaults++
 		}
 	}
-	manager.StopAll()
-
-	for range 2 {
-		select {
-		case ptyProcess := <-started:
-			select {
-			case <-ptyProcess.closed:
-			case <-time.After(time.Second):
-				t.Fatal("a session was left open after StopAll")
-			}
-		default:
-			t.Fatal("startPTY was not called twice")
-		}
+	if defaults != 1 {
+		t.Fatalf("%d profiles are marked default, want exactly one", defaults)
 	}
-}
-
-func TestResolveShellFindsARunnableProgram(t *testing.T) {
-	shell, err := discoverShell()
-	if err != nil {
-		t.Skipf("no shell on this machine: %v", err)
-	}
-	if _, err := os.Stat(shell.Command); err != nil {
-		t.Fatalf("shell %q does not exist: %v", shell.Command, err)
-	}
-	if shell.Description == "" {
-		t.Fatal("the shell was resolved without saying why it was chosen")
+	if runtime.GOOS == "windows" && !seen["command-prompt"] {
+		t.Fatalf("the profile list %v does not include Command Prompt", seen)
 	}
 }

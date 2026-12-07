@@ -24,9 +24,15 @@ func NewService(database *sql.DB) *Service {
 	return service
 }
 
-// Start opens a session for a surface: a global tab or one project's tab.
-func (s *Service) Start(scope string, projectID string) (Session, error) {
-	return s.manager.Start(scope, projectID)
+// Profiles lists the shells installed on this machine, the default first.
+func (s *Service) Profiles() []Profile {
+	return profileSource()
+}
+
+// Start opens a session for a surface: a global tab or one project's tab, with
+// the chosen shell or the default when profileID is empty.
+func (s *Service) Start(scope string, projectID string, profileID string) (Session, error) {
+	return s.manager.Start(scope, projectID, profileID)
 }
 
 // Write sends the emulator's keystrokes to the session's shell.

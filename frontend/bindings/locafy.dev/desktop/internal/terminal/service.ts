@@ -23,6 +23,13 @@ export function Close(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * Profiles lists the shells installed on this machine, the default first.
+ */
+export function Profiles(): $CancellablePromise<$models.Profile[] | null> {
+    return $Call.ByID(1610734241);
+}
+
+/**
  * Resize reports the emulator's settled size to the session.
  */
 export function Resize(id: string, cols: number, rows: number): $CancellablePromise<void> {
@@ -37,10 +44,11 @@ export function Sessions(): $CancellablePromise<$models.Session[] | null> {
 }
 
 /**
- * Start opens a session for a surface: a global tab or one project's tab.
+ * Start opens a session for a surface: a global tab or one project's tab, with
+ * the chosen shell or the default when profileID is empty.
  */
-export function Start(scope: string, projectID: string): $CancellablePromise<$models.Session> {
-    return $Call.ByID(3404161341, scope, projectID);
+export function Start(scope: string, projectID: string, profileID: string): $CancellablePromise<$models.Session> {
+    return $Call.ByID(3404161341, scope, projectID, profileID);
 }
 
 /**

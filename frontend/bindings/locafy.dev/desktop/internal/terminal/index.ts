@@ -7,5 +7,6 @@ export {
 };
 
 export type {
+    Profile,
     Session
 } from "./models.js";
