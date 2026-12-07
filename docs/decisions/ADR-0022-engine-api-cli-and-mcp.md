@@ -1,9 +1,26 @@
 # ADR-0022: One local engine API, with the CLI and MCP server as clients
 
-- **Status:** Proposed — awaiting operator approval
+- **Status:** Accepted — 2026-12-07 (see the status note for the three answers this decision owed)
 - **Date:** 2026-11-25
 - **Depends on:** ADR-0001 (cross-platform), ADR-0004 (local data model), ADR-0013 (process supervision), ADR-0016 (project lifecycle), ADR-0021 (local proxy)
 - **Affects:** DESK-CLI-001, DESK-MCP-001, DESK-AGENT-001
+
+## Status note
+
+Accepted by the operator on 2026-12-07 with the three open questions answered
+as this record recommends:
+
+- **Binary name.** The CLI is built as its own binary, `locafy-cli`, from
+  `cmd/locafy-cli`; a publisher may install it as `locafy` where the desktop
+  application's `locafy.exe` is not on the same PATH. The two never share a
+  file, so installing the CLI cannot replace the application.
+- **Token lifetime.** A new 32-byte token is generated at every engine start and
+  published with the port in the discovery file (mode 0600 where the platform
+  has POSIX modes). It is valid for that run only: quitting the engine removes
+  the file, and the next start publishes a different token.
+- **Headless mode.** Deferred, as the record wrote: this slice ships the API and
+  the CLI against the windowed engine. `locafy` never starts the engine; a
+  missing discovery file is reported as "the engine is not running".
 
 ## Context
 

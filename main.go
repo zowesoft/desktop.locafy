@@ -16,6 +16,7 @@ import (
 
 	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/analytics"
+	"locafy.dev/desktop/internal/api"
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/diagnostics"
@@ -120,6 +121,7 @@ func run() error {
 		},
 	)
 	servicesService := services.NewService(database, downloadsManager)
+	projectsService := projects.NewService(database)
 	appsService := applications.NewService(database, services.SupervisorOf(servicesService))
 	logStore := logs.NewStore(database, logs.DefaultCapacity)
 	applications.SupervisorOf(appsService).SetLogSink(logStore)
@@ -157,7 +159,7 @@ func run() error {
 		Services: []application.Service{
 			application.NewService(settings.NewService(database)),
 			application.NewService(statusService),
-			application.NewService(projects.NewService(database)),
+			application.NewService(projectsService),
 			application.NewService(appsService),
 			application.NewService(servicesService),
 			application.NewService(logsService),
@@ -195,6 +197,24 @@ func run() error {
 	// the Domains tab instead of blocking the window from opening.
 	if _, err := networkService.StartProxy(); err != nil {
 		slog.Warn("local proxy did not start", "error", err)
+	}
+
+	// The local JSON API (ADR-0022) is a transport over the same services the
+	// window uses. A refused port is logged and the window still opens.
+	apiServer, apiErr := api.Start(api.Dependencies{
+		Database:     database,
+		Projects:     projectsService,
+		Applications: appsService,
+		Services:     servicesService,
+		StartedAt:    startedAt,
+	})
+	if apiErr != nil {
+		slog.Warn("local api did not start", "error", apiErr)
+	} else {
+		slog.Info("local api listening", "port", apiServer.Discovery().Port, "api", api.Version)
+		// The discovery file describes this process only, so it is withdrawn
+		// with it.
+		app.OnShutdown(func() { _ = apiServer.Close() })
 	}
 
 	// A server started from Locafy must not outlive it.

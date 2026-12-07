@@ -24,6 +24,13 @@ tasks:
     cmds:
       - task: "{{.GOOS}}:build"
 
+  # The CLI is a separate binary (ADR-0022), so building it never touches the
+  # application binary a developer runs.
+  build:cli:
+    summary: Builds the locafy command-line client
+    cmds:
+      - go build -o '{{.BIN_DIR}}/locafy-cli{{if eq .GOOS "windows"}}.exe{{end}}' ./cmd/locafy-cli
+
   package:
     summary: Packages a production build of the application
     cmds:

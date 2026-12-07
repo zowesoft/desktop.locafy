@@ -1,0 +1,271 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"locafy.dev/desktop/internal/applications"
+	"locafy.dev/desktop/internal/projects"
+	"locafy.dev/desktop/internal/services"
+)
+
+// handlers answers /v1. Each handler asks the package that owns the rule, so
+// the API never re-implements a lifecycle decision.
+type handlers struct {
+	deps Dependencies
+}
+
+// projectView is the API's shape for a project, independent of the record's Go
+// field names: the contract is the JSON, not the struct.
+type projectView struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	RootPath       string `json:"rootPath"`
+	Kind           string `json:"kind"`
+	Status         string `json:"status"`
+	LifecycleState string `json:"lifecycleState"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+}
+
+type applicationView struct {
+	ID           string `json:"id"`
+	ProjectID    string `json:"projectId"`
+	Name         string `json:"name"`
+	Directory    string `json:"directory"`
+	Language     string `json:"language"`
+	Framework    string `json:"framework"`
+	StartCommand string `json:"startCommand"`
+	Status       string `json:"status"`
+	Error        string `json:"error"`
+	Port         *int   `json:"port"`
+	Health       string `json:"health"`
+	HealthDetail string `json:"healthDetail"`
+}
+
+type serviceView struct {
+	ID            string `json:"id"`
+	ProjectID     string `json:"projectId"`
+	Name          string `json:"name"`
+	Engine        string `json:"engine"`
+	Version       string `json:"version"`
+	Port          int    `json:"port"`
+	HTTPPort      int    `json:"httpPort"`
+	Status        string `json:"status"`
+	Error         string `json:"error"`
+	Health        string `json:"health"`
+	HealthDetail  string `json:"healthDetail"`
+	DataDirectory string `json:"dataDirectory"`
+}
+
+func viewProject(project projects.Project) projectView {
+	return projectView{
+		ID:             project.ID,
+		Name:           project.Name,
+		RootPath:       project.RootPath,
+		Kind:           project.Kind,
+		Status:         project.Status,
+		LifecycleState: project.LifecycleState,
+		CreatedAt:      project.CreatedAt,
+		UpdatedAt:      project.UpdatedAt,
+	}
+}
+
+func viewApplication(application applications.Application) applicationView {
+	return applicationView{
+		ID:           application.ID,
+		ProjectID:    application.ProjectID,
+		Name:         application.Name,
+		Directory:    application.Directory,
+		Language:     application.Language,
+		Framework:    application.Framework,
+		StartCommand: application.StartCommand,
+		Status:       application.Status,
+		Error:        application.Error,
+		Port:         application.Port,
+		Health:       application.Health,
+		HealthDetail: application.HealthDetail,
+	}
+}
+
+func viewService(instance services.Instance) serviceView {
+	return serviceView{
+		ID:            instance.ID,
+		ProjectID:     instance.ProjectID,
+		Name:          instance.Name,
+		Engine:        instance.Engine,
+		Version:       instance.Version,
+		Port:          instance.Port,
+		HTTPPort:      instance.HTTPPort,
+		Status:        instance.Status,
+		Error:         instance.Error,
+		Health:        instance.Health,
+		HealthDetail:  instance.HealthDetail,
+		DataDirectory: instance.DataDirectory,
+	}
+}
+
+func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":    "ok",
+		"api":       Version,
+		"startedAt": h.deps.StartedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+	})
+}
+
+func (h *handlers) listProjects(w http.ResponseWriter, _ *http.Request) {
+	list, err := h.deps.Projects.List()
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	views := make([]projectView, 0, len(list))
+	for _, project := range list {
+		views = append(views, viewProject(project))
+	}
+	writeJSON(w, http.StatusOK, views)
+}
+
+func (h *handlers) getProject(w http.ResponseWriter, r *http.Request) {
+	project, err := projects.Get(h.deps.Database, r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewProject(project))
+}
+
+// startProject brings a project's services up and then its applications, the
+// same call the window's Start button makes.
+func (h *handlers) startProject(w http.ResponseWriter, r *http.Request) {
+	report, err := h.deps.Applications.StartProject(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (h *handlers) stopProject(w http.ResponseWriter, r *http.Request) {
+	report, err := h.deps.Applications.StopProject(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (h *handlers) listApplications(w http.ResponseWriter, r *http.Request) {
+	list, err := h.deps.Applications.List(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	views := make([]applicationView, 0, len(list))
+	for _, application := range list {
+		views = append(views, viewApplication(application))
+	}
+	writeJSON(w, http.StatusOK, views)
+}
+
+func (h *handlers) listServices(w http.ResponseWriter, r *http.Request) {
+	list, err := h.deps.Services.List(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	views := make([]serviceView, 0, len(list))
+	for _, instance := range list {
+		views = append(views, viewService(instance))
+	}
+	writeJSON(w, http.StatusOK, views)
+}
+
+func (h *handlers) startApplication(w http.ResponseWriter, r *http.Request) {
+	application, err := h.deps.Applications.Start(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewApplication(application))
+}
+
+func (h *handlers) stopApplication(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Applications.Stop(r.PathValue("id")); err != nil {
+		h.failed(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) startService(w http.ResponseWriter, r *http.Request) {
+	instance, err := h.deps.Services.Start(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewService(instance))
+}
+
+func (h *handlers) stopService(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Services.Stop(r.PathValue("id")); err != nil {
+		h.failed(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// failed maps a package error onto a status a client can act on: an unknown
+// record is a 404, a refusal the engine made on purpose is a 409, and anything
+// else is the engine's own failure.
+func (h *handlers) failed(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, projects.ErrNotFound), errors.Is(err, applications.ErrNotFound), errors.Is(err, services.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+	case isRefusal(err):
+		writeError(w, http.StatusConflict, "refused", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "engine_error", err.Error())
+	}
+}
+
+// isRefusal recognises the engine's deliberate "I will not do that" answers:
+// they carry a sentinel the packages define, so the API does not have to read
+// the message.
+func isRefusal(err error) bool {
+	return errors.Is(err, applications.ErrProjectBusy) ||
+		errors.Is(err, applications.ErrNoStartCommand) ||
+		errors.Is(err, applications.ErrInvalidStartCommand) ||
+		errors.Is(err, applications.ErrExecutableNotFound) ||
+		errors.Is(err, applications.ErrAlreadyRunning) ||
+		errors.Is(err, applications.ErrNotRunning) ||
+		errors.Is(err, applications.ErrPortInUse) ||
+		errors.Is(err, services.ErrUnknownEngine) ||
+		errors.Is(err, services.ErrEngineUnavailable) ||
+		errors.Is(err, services.ErrServiceBusy) ||
+		errors.Is(err, services.ErrAlreadyRunning) ||
+		errors.Is(err, services.ErrNotRunning) ||
+		errors.Is(err, services.ErrPortInUse) ||
+		errors.Is(err, projects.ErrManagedRootFixed)
+}
+
+type errorBody struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func writeError(w http.ResponseWriter, status int, code string, message string) {
+	var body errorBody
+	body.Error.Code = code
+	body.Error.Message = message
+	writeJSON(w, status, body)
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
