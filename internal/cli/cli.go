@@ -4,11 +4,13 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"syscall"
 	"time"
@@ -46,12 +48,25 @@ func Dial() (*Client, error) {
 	}, nil
 }
 
-// call performs one request and returns the status and body. A transport error
-// is returned as-is so the caller can explain it.
-func (c *Client) call(method string, path string) (int, []byte, error) {
-	request, err := http.NewRequest(method, c.BaseURL+path, nil)
+// call performs one request and returns the status and body. A body that is not
+// nil is sent as JSON, so a write verb carries its input the same way the API
+// documents it. A transport error is returned as-is so the caller can explain
+// it.
+func (c *Client) call(method string, path string, body any) (int, []byte, error) {
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequest(method, c.BaseURL+path, reader)
 	if err != nil {
 		return 0, nil, err
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	request.Header.Set("Authorization", "Bearer "+c.Token)
 	request.Header.Set("Accept", "application/json")
@@ -60,11 +75,11 @@ func (c *Client) call(method string, path string) (int, []byte, error) {
 		return 0, nil, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	answer, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
 		return response.StatusCode, nil, err
 	}
-	return response.StatusCode, body, nil
+	return response.StatusCode, answer, nil
 }
 
 // Run dials the running engine and executes one command line.
@@ -111,14 +126,14 @@ func RunWithClient(client *Client, args []string, out io.Writer, errOut io.Write
 		return ExitOK
 	}
 
-	method, path, err := route(args)
+	request, err := route(args)
 	if err != nil {
 		fmt.Fprintf(errOut, "locafy: %v\n", err)
 		usage(errOut)
 		return ExitUsage
 	}
 
-	status, body, err := client.call(method, path)
+	status, body, err := client.call(request.method, request.path, request.body)
 	if err != nil {
 		// A port nothing is listening on is a stale discovery file, which is
 		// the ordinary case after the engine was force-quit. It is reported as
@@ -152,50 +167,158 @@ func RunWithClient(client *Client, args []string, out io.Writer, errOut io.Write
 	return ExitOK
 }
 
+// request is one API call: where to send it and what to carry.
+type request struct {
+	method string
+	path   string
+	body   any
+}
+
+// options separates the positional arguments from the --name value pairs a
+// command accepts. An unknown flag is a usage error, so a misspelt option is
+// reported rather than ignored.
+func options(args []string, names ...string) ([]string, map[string]string, error) {
+	known := make(map[string]bool, len(names))
+	for _, name := range names {
+		known[name] = true
+	}
+	values := map[string]string{}
+	positional := make([]string, 0, len(args))
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if !strings.HasPrefix(arg, "--") {
+			positional = append(positional, arg)
+			continue
+		}
+		key := strings.TrimPrefix(arg, "--")
+		if !known[key] {
+			return nil, nil, fmt.Errorf("unknown option --%s", key)
+		}
+		if index+1 >= len(args) {
+			return nil, nil, fmt.Errorf("--%s needs a value", key)
+		}
+		index++
+		values[key] = args[index]
+	}
+	return positional, values, nil
+}
+
 // route maps the command line onto one API request.
-func route(args []string) (string, string, error) {
+func route(args []string) (request, error) {
+	fail := func(format string, values ...any) (request, error) {
+		return request{}, fmt.Errorf(format, values...)
+	}
+
 	switch args[0] {
 	case "status":
-		return http.MethodGet, "/v1/health", nil
+		return request{http.MethodGet, "/v1/health", nil}, nil
 	case "projects":
-		return http.MethodGet, "/v1/projects", nil
+		return request{http.MethodGet, "/v1/projects", nil}, nil
 	case "project":
+		if len(args) >= 2 && (args[1] == "create" || args[1] == "import") {
+			positional, values, err := options(args[2:], "path", "kind")
+			if err != nil {
+				return request{}, err
+			}
+			if args[1] == "import" {
+				if len(positional) != 1 {
+					return fail("project import needs one folder")
+				}
+				body := map[string]any{"path": positional[0], "kind": "linked"}
+				return request{http.MethodPost, "/v1/projects", body}, nil
+			}
+			if len(positional) != 1 {
+				return fail("project create needs a name")
+			}
+			body := map[string]any{"name": positional[0]}
+			if path, ok := values["path"]; ok {
+				body["path"] = path
+			}
+			if kind, ok := values["kind"]; ok {
+				body["kind"] = kind
+			}
+			return request{http.MethodPost, "/v1/projects", body}, nil
+		}
 		if len(args) == 2 {
-			return http.MethodGet, "/v1/projects/" + args[1], nil
+			return request{http.MethodGet, "/v1/projects/" + args[1], nil}, nil
 		}
 		if len(args) == 3 {
 			switch args[1] {
-			case "start":
-				return http.MethodPost, "/v1/projects/" + args[2] + "/start", nil
-			case "stop":
-				return http.MethodPost, "/v1/projects/" + args[2] + "/stop", nil
+			case "start", "stop", "restart":
+				return request{http.MethodPost, "/v1/projects/" + args[2] + "/" + args[1], nil}, nil
 			}
 		}
-		return "", "", fmt.Errorf("project needs an id, or start/stop and an id")
+		return fail("project needs an id, create/import, or start/stop/restart and an id")
+	case "logs":
+		positional, values, err := options(args[1:], "app", "lines")
+		if err != nil {
+			return request{}, err
+		}
+		if len(positional) != 1 {
+			return fail("logs needs a project id")
+		}
+		query := url.Values{}
+		if app, ok := values["app"]; ok {
+			query.Set("application", app)
+		}
+		if lines, ok := values["lines"]; ok {
+			query.Set("lines", lines)
+		}
+		path := "/v1/projects/" + positional[0] + "/logs"
+		if encoded := query.Encode(); encoded != "" {
+			path += "?" + encoded
+		}
+		return request{http.MethodGet, path, nil}, nil
 	case "apps":
 		if len(args) != 2 {
-			return "", "", fmt.Errorf("apps needs a project id")
+			return fail("apps needs a project id")
 		}
-		return http.MethodGet, "/v1/projects/" + args[1] + "/applications", nil
+		return request{http.MethodGet, "/v1/projects/" + args[1] + "/applications", nil}, nil
 	case "services":
 		if len(args) != 2 {
-			return "", "", fmt.Errorf("services needs a project id")
+			return fail("services needs a project id")
 		}
-		return http.MethodGet, "/v1/projects/" + args[1] + "/services", nil
-	case "app", "service":
-		if len(args) != 3 {
-			return "", "", fmt.Errorf("%s needs start or stop and an id", args[0])
+		return request{http.MethodGet, "/v1/projects/" + args[1] + "/services", nil}, nil
+	case "app":
+		if len(args) >= 2 && args[1] == "add" {
+			positional, values, err := options(args[2:], "name", "dir", "command", "language")
+			if err != nil {
+				return request{}, err
+			}
+			if len(positional) != 1 {
+				return fail("app add needs a project id")
+			}
+			directory, ok := values["dir"]
+			if !ok || directory == "" {
+				return fail("app add needs --dir")
+			}
+			body := map[string]any{"directory": directory}
+			for flag, field := range map[string]string{
+				"name": "name", "command": "startCommand", "language": "language",
+			} {
+				if value, ok := values[flag]; ok {
+					body[field] = value
+				}
+			}
+			return request{http.MethodPost, "/v1/projects/" + positional[0] + "/applications", body}, nil
 		}
-		if args[1] != "start" && args[1] != "stop" {
-			return "", "", fmt.Errorf("%s needs start or stop, not %q", args[0], args[1])
-		}
-		collection := "applications"
-		if args[0] == "service" {
-			collection = "services"
-		}
-		return http.MethodPost, "/v1/" + collection + "/" + args[2] + "/" + args[1], nil
+		return lifecycle(args, "applications")
+	case "service":
+		return lifecycle(args, "services")
 	}
-	return "", "", fmt.Errorf("unknown command %q", args[0])
+	return fail("unknown command %q", args[0])
+}
+
+// lifecycle maps `<noun> start|stop|restart <id>` onto its route.
+func lifecycle(args []string, collection string) (request, error) {
+	if len(args) != 3 {
+		return request{}, fmt.Errorf("%s needs start, stop or restart and an id", args[0])
+	}
+	switch args[1] {
+	case "start", "stop", "restart":
+		return request{http.MethodPost, "/v1/" + collection + "/" + args[2] + "/" + args[1], nil}, nil
+	}
+	return request{}, fmt.Errorf("%s needs start, stop or restart, not %q", args[0], args[1])
 }
 
 // errorMessage turns the API's error body into one line. A shape this CLI does
@@ -255,6 +378,12 @@ func printHuman(args []string, body []byte, out io.Writer) error {
 		}
 		return nil
 	case "project":
+		// Only `project <id>` answers with a project; start, stop and restart
+		// answer with a report, which the default rendering prints.
+		if len(args) != 2 {
+			fmt.Fprintln(out, strings.TrimSpace(string(body)))
+			return nil
+		}
 		var project struct {
 			ID       string `json:"id"`
 			Name     string `json:"name"`
@@ -265,6 +394,26 @@ func printHuman(args []string, body []byte, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "%s  %s  %s\n%s\n", project.ID, project.Name, project.Status, project.RootPath)
+		return nil
+	case "logs":
+		var view struct {
+			Entries []struct {
+				Time   string `json:"time"`
+				Source string `json:"source"`
+				Level  string `json:"level"`
+				Line   string `json:"line"`
+			} `json:"entries"`
+		}
+		if err := json.Unmarshal(body, &view); err != nil {
+			return err
+		}
+		if len(view.Entries) == 0 {
+			fmt.Fprintln(out, "no output")
+			return nil
+		}
+		for _, entry := range view.Entries {
+			fmt.Fprintf(out, "%s  %-10s  %-5s  %s\n", entry.Time, entry.Source, entry.Level, entry.Line)
+		}
 		return nil
 	case "apps", "services":
 		var list []struct {
@@ -308,14 +457,20 @@ Usage:
   locafy status                     engine health
   locafy projects                   every project
   locafy project <id>               one project
+  locafy project create <name>      create a managed project
+            [--path <dir>] [--kind managed|linked]
+  locafy project import <dir>       import an existing folder as a linked project
   locafy project start <id>         start a project (services, then applications)
   locafy project stop <id>          stop a project
+  locafy project restart <id>       stop and start it again
   locafy apps <projectId>           applications in a project
-  locafy app start <id>             start one application
-  locafy app stop <id>              stop one application
+  locafy app add <projectId> --dir <dir> [--name <name>] [--command <cmd>]
+                                    record an application
+  locafy app start|stop|restart <id>
   locafy services <projectId>       services in a project
-  locafy service start <id>         start one service
-  locafy service stop <id>          stop one service
+  locafy service start|stop|restart <id>
+  locafy logs <projectId> [--app <id>] [--lines <n>]
+                                    recent output of a project
   locafy version                    the API version this client speaks
 
 Options:

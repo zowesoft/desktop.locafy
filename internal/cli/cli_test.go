@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -41,6 +42,14 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 		{[]string{"app", "stop", "a1"}, http.MethodPost, "/v1/applications/a1/stop"},
 		{[]string{"service", "start", "s1"}, http.MethodPost, "/v1/services/s1/start"},
 		{[]string{"service", "stop", "s1"}, http.MethodPost, "/v1/services/s1/stop"},
+		{[]string{"project", "restart", "p1"}, http.MethodPost, "/v1/projects/p1/restart"},
+		{[]string{"app", "restart", "a1"}, http.MethodPost, "/v1/applications/a1/restart"},
+		{[]string{"service", "restart", "s1"}, http.MethodPost, "/v1/services/s1/restart"},
+		{[]string{"logs", "p1"}, http.MethodGet, "/v1/projects/p1/logs"},
+		{[]string{"logs", "p1", "--app", "a1", "--lines", "5"}, http.MethodGet, "/v1/projects/p1/logs"},
+		{[]string{"project", "create", "Demo"}, http.MethodPost, "/v1/projects"},
+		{[]string{"project", "import", "/tmp/site"}, http.MethodPost, "/v1/projects"},
+		{[]string{"app", "add", "p1", "--dir", "web"}, http.MethodPost, "/v1/projects/p1/applications"},
 	}
 	for _, testCase := range cases {
 		t.Run(strings.Join(testCase.args, " "), func(t *testing.T) {
@@ -48,9 +57,9 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 			client := engine(t, func(w http.ResponseWriter, r *http.Request) {
 				seenMethod, seenPath = r.Method, r.URL.Path
 				w.Header().Set("Content-Type", "application/json")
-				// Collection routes answer with an array; the others with an
+				// Collection reads answer with an array; the others with an
 				// object, so the human renderer sees the shape it expects.
-				if r.URL.Path == "/v1/projects" || strings.HasSuffix(r.URL.Path, "/applications") || strings.HasSuffix(r.URL.Path, "/services") {
+				if r.Method == http.MethodGet && (r.URL.Path == "/v1/projects" || strings.HasSuffix(r.URL.Path, "/applications") || strings.HasSuffix(r.URL.Path, "/services")) {
 					_, _ = w.Write([]byte(`[]`))
 					return
 				}
@@ -64,6 +73,105 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 				t.Fatalf("called %s %s, want %s %s", seenMethod, seenPath, testCase.method, testCase.path)
 			}
 		})
+	}
+}
+
+// The write verbs carry their input in the body, with the field names the API
+// documents, so a script and the window create the same record.
+func TestWriteVerbsSendTheirJSONBodies(t *testing.T) {
+	cases := []struct {
+		args   []string
+		fields map[string]string
+	}{
+		{[]string{"project", "create", "Demo"}, map[string]string{"name": "Demo"}},
+		{[]string{"project", "create", "Demo", "--path", "/tmp/demo", "--kind", "linked"}, map[string]string{"name": "Demo", "path": "/tmp/demo", "kind": "linked"}},
+		{[]string{"project", "import", "/tmp/site"}, map[string]string{"path": "/tmp/site", "kind": "linked"}},
+		{[]string{"app", "add", "p1", "--name", "Web", "--dir", "web", "--command", "npm run dev"},
+			map[string]string{"name": "Web", "directory": "web", "startCommand": "npm run dev"}},
+	}
+	for _, testCase := range cases {
+		t.Run(strings.Join(testCase.args, " "), func(t *testing.T) {
+			var seen map[string]any
+			client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Content-Type") != "application/json" {
+					t.Errorf("content type = %q, want application/json", r.Header.Get("Content-Type"))
+				}
+				if err := json.NewDecoder(r.Body).Decode(&seen); err != nil {
+					t.Errorf("decode body: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{}`))
+			})
+			var out, errOut bytes.Buffer
+			if code := RunWithClient(client, testCase.args, &out, &errOut); code != ExitOK {
+				t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+			}
+			for field, want := range testCase.fields {
+				if got, _ := seen[field].(string); got != want {
+					t.Fatalf("body[%q] = %q, want %q (body = %v)", field, got, want, seen)
+				}
+			}
+		})
+	}
+}
+
+func TestLogsPrintsTheCapturedLines(t *testing.T) {
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("application") != "a1" || r.URL.Query().Get("lines") != "2" {
+			t.Errorf("query = %q, want the application and the line count", r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"projectId":"p1","entries":[
+			{"time":"2026-12-09T10:00:00.000Z","source":"web","level":"info","line":"listening on 3000"},
+			{"time":"2026-12-09T10:00:01.000Z","source":"web","level":"error","line":"boom"}]}`))
+	})
+	var out, errOut bytes.Buffer
+	if code := RunWithClient(client, []string{"logs", "p1", "--app", "a1", "--lines", "2"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if got := strings.Count(strings.TrimSpace(out.String()), "\n") + 1; got != 2 {
+		t.Fatalf("printed %d lines, want one per entry: %q", got, out.String())
+	}
+	for _, want := range []string{"listening on 3000", "boom", "web", "error"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output = %q, want %q", out.String(), want)
+		}
+	}
+}
+
+func TestAnUnknownOptionIsAUsageError(t *testing.T) {
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("the engine was called for a usage error")
+	})
+	cases := [][]string{
+		{"logs", "p1", "--apps", "a1"},
+		{"logs", "p1", "--app"},
+		{"app", "add", "p1"},
+		{"project", "import"},
+	}
+	for _, args := range cases {
+		var out, errOut bytes.Buffer
+		if code := RunWithClient(client, args, &out, &errOut); code != ExitUsage {
+			t.Fatalf("%v: exit = %d, want %d", args, code, ExitUsage)
+		}
+		if !strings.Contains(errOut.String(), "locafy - client") {
+			t.Fatalf("%v: stderr = %q, want the usage text", args, errOut.String())
+		}
+	}
+}
+
+// A project lifecycle verb answers with a report, not a project, so the report
+// is what prints. Rendering it as a project record left a line of blanks before.
+func TestAProjectLifecyclePrintsTheReport(t *testing.T) {
+	body := `{"projectID":"p1","stopped":["web"]}`
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	})
+	var out, errOut bytes.Buffer
+	if code := RunWithClient(client, []string{"project", "stop", "p1"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if strings.TrimSpace(out.String()) != body {
+		t.Fatalf("output = %q, want the report body", out.String())
 	}
 }
 

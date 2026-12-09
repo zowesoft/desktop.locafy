@@ -206,6 +206,7 @@ func run() error {
 		Projects:     projectsService,
 		Applications: appsService,
 		Services:     servicesService,
+		Logs:         logsService,
 		StartedAt:    startedAt,
 	})
 	if apiErr != nil {

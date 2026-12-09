@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"locafy.dev/desktop/internal/applications"
+	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/projects"
 	"locafy.dev/desktop/internal/services"
 )
@@ -106,6 +109,34 @@ func viewService(instance services.Instance) serviceView {
 	}
 }
 
+// projectInput is the body of a project create or import. Kind says who owns
+// the directory: managed creates one inside the workspace, linked registers an
+// existing folder. A body without a kind is linked when it names a path.
+type projectInput struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+}
+
+// applicationInput is the body of an application add: the same fields the
+// window's hand-added record carries, and nothing executable.
+type applicationInput struct {
+	Name         string `json:"name"`
+	Directory    string `json:"directory"`
+	Language     string `json:"language"`
+	Framework    string `json:"framework"`
+	StartCommand string `json:"startCommand"`
+	StopCommand  string `json:"stopCommand"`
+}
+
+// logsView is one project's recent output, oldest line first. Entries keep the
+// log store's own shape, so the CLI, the Logs screen and a script read the same
+// fields.
+type logsView struct {
+	ProjectID string       `json:"projectId"`
+	Entries   []logs.Entry `json:"entries"`
+}
+
 func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":    "ok",
@@ -125,6 +156,41 @@ func (h *handlers) listProjects(w http.ResponseWriter, _ *http.Request) {
 		views = append(views, viewProject(project))
 	}
 	writeJSON(w, http.StatusOK, views)
+}
+
+// createProject makes a managed project or imports an existing folder, the
+// same two calls the New project dialog makes.
+func (h *handlers) createProject(w http.ResponseWriter, r *http.Request) {
+	var input projectInput
+	if err := decodeBody(r, &input); err != nil {
+		h.invalid(w, err)
+		return
+	}
+
+	kind := strings.TrimSpace(input.Kind)
+	if kind == "" {
+		kind = projects.KindManaged
+		if strings.TrimSpace(input.Path) != "" {
+			kind = projects.KindLinked
+		}
+	}
+
+	var project projects.Project
+	var err error
+	switch kind {
+	case projects.KindManaged:
+		project, err = h.deps.Projects.Create(input.Name)
+	case projects.KindLinked:
+		project, err = h.deps.Projects.Link(input.Path)
+	default:
+		h.invalid(w, errors.New("kind must be managed or linked"))
+		return
+	}
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, viewProject(project))
 }
 
 func (h *handlers) getProject(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +222,49 @@ func (h *handlers) stopProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, report)
 }
 
+func (h *handlers) restartProject(w http.ResponseWriter, r *http.Request) {
+	report, err := h.deps.Applications.RestartProject(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+// listLogs returns the recent output of a project, newest line last. An
+// application query narrows it to one application of that project.
+func (h *handlers) listLogs(w http.ResponseWriter, r *http.Request) {
+	filter := logs.Filter{
+		ProjectID: r.PathValue("id"),
+		SourceID:  r.URL.Query().Get("application"),
+		Limit:     logLimit(r.URL.Query().Get("lines")),
+	}
+	entries, err := h.deps.Logs.Entries(filter)
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	if entries == nil {
+		entries = []logs.Entry{}
+	}
+	writeJSON(w, http.StatusOK, logsView{ProjectID: filter.ProjectID, Entries: entries})
+}
+
+// logLimit reads the requested line count, keeping the store's own cap in
+// reach. An unreadable value is the default rather than an error: a log line
+// is more useful than a refused request.
+func logLimit(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 {
+		return 0
+	}
+	return value
+}
+
 func (h *handlers) listApplications(w http.ResponseWriter, r *http.Request) {
 	list, err := h.deps.Applications.List(r.PathValue("id"))
 	if err != nil {
@@ -167,6 +276,29 @@ func (h *handlers) listApplications(w http.ResponseWriter, r *http.Request) {
 		views = append(views, viewApplication(application))
 	}
 	writeJSON(w, http.StatusOK, views)
+}
+
+// createApplication records an application in a project. The directory must
+// exist inside the project, and the command is stored, never run.
+func (h *handlers) createApplication(w http.ResponseWriter, r *http.Request) {
+	var input applicationInput
+	if err := decodeBody(r, &input); err != nil {
+		h.invalid(w, err)
+		return
+	}
+	application, err := h.deps.Applications.Create(r.PathValue("id"), applications.CreateInput{
+		Name:         input.Name,
+		Directory:    input.Directory,
+		Language:     input.Language,
+		Framework:    input.Framework,
+		StartCommand: input.StartCommand,
+		StopCommand:  input.StopCommand,
+	})
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, viewApplication(application))
 }
 
 func (h *handlers) listServices(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +331,15 @@ func (h *handlers) stopApplication(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *handlers) restartApplication(w http.ResponseWriter, r *http.Request) {
+	application, err := h.deps.Applications.Restart(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewApplication(application))
+}
+
 func (h *handlers) startService(w http.ResponseWriter, r *http.Request) {
 	instance, err := h.deps.Services.Start(r.PathValue("id"))
 	if err != nil {
@@ -214,6 +355,36 @@ func (h *handlers) stopService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) restartService(w http.ResponseWriter, r *http.Request) {
+	instance, err := h.deps.Services.Restart(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewService(instance))
+}
+
+// decodeBody reads one JSON object and refuses an empty or malformed one. It
+// also refuses an unknown field, so a misspelt option is reported instead of
+// silently ignored.
+func decodeBody(r *http.Request, target any) error {
+	decoder := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if decoder.More() {
+		return errors.New("the body must carry one JSON object")
+	}
+	return nil
+}
+
+// invalid reports a request the client has to correct, which is neither a
+// refusal the engine decided on nor its own failure.
+func (h *handlers) invalid(w http.ResponseWriter, err error) {
+	writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 }
 
 // failed maps a package error onto a status a client can act on: an unknown
@@ -247,7 +418,20 @@ func isRefusal(err error) bool {
 		errors.Is(err, services.ErrAlreadyRunning) ||
 		errors.Is(err, services.ErrNotRunning) ||
 		errors.Is(err, services.ErrPortInUse) ||
-		errors.Is(err, projects.ErrManagedRootFixed)
+		errors.Is(err, projects.ErrManagedRootFixed) ||
+		errors.Is(err, projects.ErrNameRequired) ||
+		errors.Is(err, projects.ErrPathRequired) ||
+		errors.Is(err, projects.ErrPathMissing) ||
+		errors.Is(err, projects.ErrPathNotDir) ||
+		errors.Is(err, projects.ErrPathInUse) ||
+		errors.Is(err, projects.ErrWorkspaceInvalid) ||
+		errors.Is(err, applications.ErrNameRequired) ||
+		errors.Is(err, applications.ErrDirectoryRequired) ||
+		errors.Is(err, applications.ErrDirectoryOutsideProject) ||
+		errors.Is(err, applications.ErrDirectoryMissing) ||
+		errors.Is(err, applications.ErrDirectoryNotDir) ||
+		errors.Is(err, applications.ErrDirectoryInUse) ||
+		errors.Is(err, applications.ErrApplicationBusy)
 }
 
 type errorBody struct {

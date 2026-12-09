@@ -9,34 +9,58 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/db"
+	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/projects"
 	"locafy.dev/desktop/internal/services"
 )
 
 type fakeProjects struct {
-	list []projects.Project
-	err  error
+	list    []projects.Project
+	err     error
+	created string
+	linked  string
 }
 
-func (f fakeProjects) List() ([]projects.Project, error) { return f.list, f.err }
+func (f *fakeProjects) List() ([]projects.Project, error) { return f.list, f.err }
+func (f *fakeProjects) Create(name string) (projects.Project, error) {
+	f.created = name
+	return projects.Project{ID: "p9", Name: name, Kind: projects.KindManaged, RootPath: "/tmp/p9"}, nil
+}
+func (f *fakeProjects) Link(rootPath string) (projects.Project, error) {
+	f.linked = rootPath
+	return projects.Project{ID: "p8", Name: "site", Kind: projects.KindLinked, RootPath: rootPath}, nil
+}
 
 type fakeApplications struct {
-	report  *applications.ProjectReport
-	err     error
-	started string
+	report      *applications.ProjectReport
+	err         error
+	started     string
+	entered     string
+	projected   string
+	createInput applications.CreateInput
 }
 
 func (f *fakeApplications) List(string) ([]applications.Application, error) { return nil, nil }
+func (f *fakeApplications) Create(projectID string, input applications.CreateInput) (applications.Application, error) {
+	f.projected = projectID
+	f.createInput = input
+	return applications.Application{ID: "a9", ProjectID: projectID, Name: input.Name, Directory: input.Directory}, nil
+}
 func (f *fakeApplications) Start(id string) (applications.Application, error) {
 	f.started = id
 	return applications.Application{ID: id, Name: "web", Status: "running"}, nil
 }
 func (f *fakeApplications) Stop(id string) error { f.started = id; return nil }
+func (f *fakeApplications) Restart(id string) (applications.Application, error) {
+	f.entered = id
+	return applications.Application{ID: id, Name: "web", Status: "running"}, nil
+}
 func (f *fakeApplications) StartProject(string) (*applications.ProjectReport, error) {
 	if f.err != nil {
 		return nil, f.err
@@ -49,8 +73,17 @@ func (f *fakeApplications) StopProject(string) (*applications.ProjectReport, err
 	}
 	return f.report, nil
 }
+func (f *fakeApplications) RestartProject(string) (*applications.ProjectReport, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.report, nil
+}
 
-type fakeServices struct{ started string }
+type fakeServices struct {
+	started string
+	entered string
+}
 
 func (f *fakeServices) List(string) ([]services.Instance, error) { return nil, nil }
 func (f *fakeServices) Start(id string) (services.Instance, error) {
@@ -58,6 +91,20 @@ func (f *fakeServices) Start(id string) (services.Instance, error) {
 	return services.Instance{ID: id, Name: "db", Status: "running"}, nil
 }
 func (f *fakeServices) Stop(id string) error { f.started = id; return nil }
+func (f *fakeServices) Restart(id string) (services.Instance, error) {
+	f.entered = id
+	return services.Instance{ID: id, Name: "db", Status: "running"}, nil
+}
+
+type fakeLogs struct {
+	filter  logs.Filter
+	entries []logs.Entry
+}
+
+func (f *fakeLogs) Entries(filter logs.Filter) ([]logs.Entry, error) {
+	f.filter = filter
+	return f.entries, nil
+}
 
 func testDatabase(t *testing.T) *sql.DB {
 	t.Helper()
@@ -72,23 +119,49 @@ func testDatabase(t *testing.T) *sql.DB {
 	return database
 }
 
-func testDeps(t *testing.T) (Dependencies, *fakeApplications, *fakeServices) {
+// fakes are the packages the handlers call, so a test can see what a route did
+// without a database record or a process.
+type fakes struct {
+	projects *fakeProjects
+	apps     *fakeApplications
+	services *fakeServices
+	logs     *fakeLogs
+}
+
+func testDeps(t *testing.T) (Dependencies, fakes) {
 	t.Helper()
-	apps := &fakeApplications{report: &applications.ProjectReport{ProjectID: "p1", Started: []string{"web"}}}
-	svc := &fakeServices{}
+	made := fakes{
+		projects: &fakeProjects{list: []projects.Project{{ID: "p1", Name: "Demo", RootPath: "/tmp/demo", Kind: "managed", Status: "stopped"}}},
+		apps:     &fakeApplications{report: &applications.ProjectReport{ProjectID: "p1", Started: []string{"web"}}},
+		services: &fakeServices{},
+		logs: &fakeLogs{entries: []logs.Entry{
+			{ID: 1, Layer: logs.LayerApplication, SourceID: "a1", Source: "web", Level: logs.LevelInfo, Line: "listening on 3000"},
+		}},
+	}
 	deps := Dependencies{
 		Database:     testDatabase(t),
-		Projects:     fakeProjects{list: []projects.Project{{ID: "p1", Name: "Demo", RootPath: "/tmp/demo", Kind: "managed", Status: "stopped"}}},
-		Applications: apps,
-		Services:     svc,
+		Projects:     made.projects,
+		Applications: made.apps,
+		Services:     made.services,
+		Logs:         made.logs,
 		StartedAt:    time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC),
 	}
-	return deps, apps, svc
+	return deps, made
 }
 
 func request(t *testing.T, handler http.Handler, method string, path string, token string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, path, nil)
+	return requestBody(t, handler, method, path, token, "")
+}
+
+// requestBody sends one JSON body, so a write verb is exercised the way a
+// client sends it.
+func requestBody(t *testing.T, handler http.Handler, method string, path string, token string, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -100,7 +173,7 @@ func request(t *testing.T, handler http.Handler, method string, path string, tok
 // Every request needs the token this run published: a local socket is not an
 // authorisation (ADR-0022).
 func TestEveryRequestNeedsTheToken(t *testing.T) {
-	deps, _, _ := testDeps(t)
+	deps, _ := testDeps(t)
 	handler := Handler(deps, "secret-token")
 
 	for _, token := range []string{"", "wrong"} {
@@ -119,7 +192,7 @@ func TestEveryRequestNeedsTheToken(t *testing.T) {
 }
 
 func TestHealthAndProjectsSpeakTheirOwnJSON(t *testing.T) {
-	deps, _, _ := testDeps(t)
+	deps, _ := testDeps(t)
 	handler := Handler(deps, "token")
 
 	recorder := request(t, handler, http.MethodGet, "/v1/health", "token")
@@ -145,7 +218,7 @@ func TestHealthAndProjectsSpeakTheirOwnJSON(t *testing.T) {
 }
 
 func TestLifecycleRoutesCallThePackages(t *testing.T) {
-	deps, apps, svc := testDeps(t)
+	deps, made := testDeps(t)
 	handler := Handler(deps, "token")
 
 	recorder := request(t, handler, http.MethodPost, "/v1/projects/p1/start", "token")
@@ -163,27 +236,27 @@ func TestLifecycleRoutesCallThePackages(t *testing.T) {
 	if recorder := request(t, handler, http.MethodPost, "/v1/applications/a1/stop", "token"); recorder.Code != http.StatusNoContent {
 		t.Fatalf("stop application: status = %d, want 204", recorder.Code)
 	}
-	if apps.started != "a1" {
-		t.Fatalf("applications service saw %q, want a1", apps.started)
+	if made.apps.started != "a1" {
+		t.Fatalf("applications service saw %q, want a1", made.apps.started)
 	}
 
 	if recorder := request(t, handler, http.MethodPost, "/v1/services/s1/start", "token"); recorder.Code != http.StatusOK {
 		t.Fatalf("start service: status = %d, want 200", recorder.Code)
 	}
-	if svc.started != "s1" {
-		t.Fatalf("services service saw %q, want s1", svc.started)
+	if made.services.started != "s1" {
+		t.Fatalf("services service saw %q, want s1", made.services.started)
 	}
 }
 
 func TestAnUnknownProjectIsNotFoundAndARefusalIsAConflict(t *testing.T) {
-	deps, apps, _ := testDeps(t)
+	deps, made := testDeps(t)
 	handler := Handler(deps, "token")
 
 	if recorder := request(t, handler, http.MethodGet, "/v1/projects/nope", "token"); recorder.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404 for an unknown project", recorder.Code)
 	}
 
-	apps.err = applications.ErrProjectBusy
+	made.apps.err = applications.ErrProjectBusy
 	recorder := request(t, handler, http.MethodPost, "/v1/projects/p1/start", "token")
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409 for a refusal", recorder.Code)
@@ -197,10 +270,131 @@ func TestAnUnknownProjectIsNotFoundAndARefusalIsAConflict(t *testing.T) {
 	}
 }
 
+// A project create and an app add carry their input in the body and answer with
+// the record the package made, so a script can read the new id.
+func TestCreateProjectAndApplicationCarryTheirBodies(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "token")
+
+	recorder := requestBody(t, handler, http.MethodPost, "/v1/projects", "token", `{"name":"Demo"}`)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("create managed: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if made.projects.created != "Demo" || made.projects.linked != "" {
+		t.Fatalf("projects service saw created=%q linked=%q, want a managed create", made.projects.created, made.projects.linked)
+	}
+	var created map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created project: %v", err)
+	}
+	if created["id"] != "p9" || created["kind"] != projects.KindManaged {
+		t.Fatalf("created = %v, want the record's own id and kind", created)
+	}
+
+	recorder = requestBody(t, handler, http.MethodPost, "/v1/projects", "token", `{"path":"/tmp/site"}`)
+	if recorder.Code != http.StatusCreated || made.projects.linked != "/tmp/site" {
+		t.Fatalf("import: status = %d, linked = %q, want a linked record", recorder.Code, made.projects.linked)
+	}
+
+	recorder = requestBody(t, handler, http.MethodPost, "/v1/projects/p1/applications", "token",
+		`{"name":"web","directory":"web","startCommand":"npm run dev"}`)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("app add: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if made.apps.projected != "p1" || made.apps.createInput.Directory != "web" || made.apps.createInput.StartCommand != "npm run dev" {
+		t.Fatalf("applications service saw %+v for %q, want the body's directory and command", made.apps.createInput, made.apps.projected)
+	}
+}
+
+// A body the engine cannot accept is the client's mistake, not a refusal it
+// decided on, so it reads as a 400 rather than a 409.
+func TestABadBodyIsARequestError(t *testing.T) {
+	deps, _ := testDeps(t)
+	handler := Handler(deps, "token")
+
+	recorder := requestBody(t, handler, http.MethodPost, "/v1/projects", "token", `{"nickname":"Demo"}`)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for an unknown field", recorder.Code)
+	}
+	var body errorBody
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if body.Error.Code != "invalid_request" || body.Error.Message == "" {
+		t.Fatalf("error = %+v, want invalid_request with a message", body.Error)
+	}
+
+	if recorder := requestBody(t, handler, http.MethodPost, "/v1/projects", "token", `{"name":"Demo","kind":"shared"}`); recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for an unknown kind", recorder.Code)
+	}
+}
+
+// Restart is its own route for the three nouns, and logs answer with the log
+// store's own entry shape.
+func TestRestartAndLogsReachTheirPackages(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "token")
+
+	recorder := request(t, handler, http.MethodPost, "/v1/projects/p1/restart", "token")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("restart project: status = %d, want 200", recorder.Code)
+	}
+	var report applications.ProjectReport
+	if err := json.Unmarshal(recorder.Body.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v", err)
+	}
+	if len(report.Started) != 1 {
+		t.Fatalf("report = %+v, want the restart's report", report)
+	}
+
+	if recorder := request(t, handler, http.MethodPost, "/v1/applications/a1/restart", "token"); recorder.Code != http.StatusOK || made.apps.entered != "a1" {
+		t.Fatalf("restart application: status = %d, entered = %q", recorder.Code, made.apps.entered)
+	}
+	if recorder := request(t, handler, http.MethodPost, "/v1/services/s1/restart", "token"); recorder.Code != http.StatusOK || made.services.entered != "s1" {
+		t.Fatalf("restart service: status = %d, entered = %q", recorder.Code, made.services.entered)
+	}
+
+	recorder = request(t, handler, http.MethodGet, "/v1/projects/p1/logs?application=a1&lines=5", "token")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("logs: status = %d, want 200", recorder.Code)
+	}
+	if made.logs.filter.ProjectID != "p1" || made.logs.filter.SourceID != "a1" || made.logs.filter.Limit != 5 {
+		t.Fatalf("filter = %+v, want the project, the application and five lines", made.logs.filter)
+	}
+	var view logsView
+	if err := json.Unmarshal(recorder.Body.Bytes(), &view); err != nil {
+		t.Fatalf("decode logs: %v", err)
+	}
+	if view.ProjectID != "p1" || len(view.Entries) != 1 || view.Entries[0].Line != "listening on 3000" || view.Entries[0].Source != "web" {
+		t.Fatalf("logs = %+v, want the project and the store's entries", view)
+	}
+}
+
+// A missing folder is the engine's deliberate refusal, so a script sees 409 and
+// the CLI turns it into its own exit code.
+func TestARefusedCreateIsAConflict(t *testing.T) {
+	deps, _ := testDeps(t)
+	deps.Projects = &failingProjects{err: projects.ErrPathMissing}
+	handler := Handler(deps, "token")
+
+	recorder := requestBody(t, handler, http.MethodPost, "/v1/projects", "token", `{"path":"/nowhere"}`)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 for a missing folder", recorder.Code)
+	}
+}
+
+type failingProjects struct{ err error }
+
+func (f *failingProjects) List() ([]projects.Project, error) { return nil, nil }
+func (f *failingProjects) Create(string) (projects.Project, error) {
+	return projects.Project{}, f.err
+}
+func (f *failingProjects) Link(string) (projects.Project, error) { return projects.Project{}, f.err }
+
 // The discovery file is how a client finds the engine, so it must carry the
 // listener's real port, a fresh token, and vanish with the engine.
 func TestStartPublishesAndWithdrawsTheDiscoveryFile(t *testing.T) {
-	deps, _, _ := testDeps(t)
+	deps, _ := testDeps(t)
 	path := filepath.Join(t.TempDir(), "api.json")
 	previous := discoveryPath
 	discoveryPath = func() (string, error) { return path, nil }

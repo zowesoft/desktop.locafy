@@ -23,6 +23,7 @@ import (
 
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/db"
+	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/projects"
 	"locafy.dev/desktop/internal/services"
 )
@@ -77,19 +78,25 @@ func ReadDiscovery() (Discovery, error) {
 	return published, nil
 }
 
-// Projects lists project records.
+// Projects lists and creates project records. The projects service implements
+// it.
 type Projects interface {
 	List() ([]projects.Project, error)
+	Create(name string) (projects.Project, error)
+	Link(rootPath string) (projects.Project, error)
 }
 
 // Applications lists applications and drives their lifecycle. The applications
 // service implements it.
 type Applications interface {
 	List(projectID string) ([]applications.Application, error)
+	Create(projectID string, input applications.CreateInput) (applications.Application, error)
 	Start(id string) (applications.Application, error)
 	Stop(id string) error
+	Restart(id string) (applications.Application, error)
 	StartProject(projectID string) (*applications.ProjectReport, error)
 	StopProject(projectID string) (*applications.ProjectReport, error)
+	RestartProject(projectID string) (*applications.ProjectReport, error)
 }
 
 // Services lists service instances and drives their lifecycle. The services
@@ -98,6 +105,13 @@ type Services interface {
 	List(projectID string) ([]services.Instance, error)
 	Start(id string) (services.Instance, error)
 	Stop(id string) error
+	Restart(id string) (services.Instance, error)
+}
+
+// Logs reads the captured output of the processes Locafy starts. The logs
+// service implements it.
+type Logs interface {
+	Entries(filter logs.Filter) ([]logs.Entry, error)
 }
 
 // Dependencies are the packages the handlers call.
@@ -106,6 +120,7 @@ type Dependencies struct {
 	Projects     Projects
 	Applications Applications
 	Services     Services
+	Logs         Logs
 	StartedAt    time.Time
 }
 
@@ -120,7 +135,7 @@ type Server struct {
 // Start binds a loopback listener on an ephemeral port, writes the discovery
 // file and serves until Close.
 func Start(deps Dependencies) (*Server, error) {
-	if deps.Database == nil || deps.Projects == nil || deps.Applications == nil || deps.Services == nil {
+	if deps.Database == nil || deps.Projects == nil || deps.Applications == nil || deps.Services == nil || deps.Logs == nil {
 		return nil, errors.New("the api needs its database and the services it calls")
 	}
 
@@ -190,15 +205,21 @@ func Handler(deps Dependencies, token string) http.Handler {
 
 	mux.HandleFunc("GET /v1/health", h.health)
 	mux.HandleFunc("GET /v1/projects", h.listProjects)
+	mux.HandleFunc("POST /v1/projects", h.createProject)
 	mux.HandleFunc("GET /v1/projects/{id}", h.getProject)
 	mux.HandleFunc("POST /v1/projects/{id}/start", h.startProject)
 	mux.HandleFunc("POST /v1/projects/{id}/stop", h.stopProject)
+	mux.HandleFunc("POST /v1/projects/{id}/restart", h.restartProject)
+	mux.HandleFunc("GET /v1/projects/{id}/logs", h.listLogs)
 	mux.HandleFunc("GET /v1/projects/{id}/applications", h.listApplications)
+	mux.HandleFunc("POST /v1/projects/{id}/applications", h.createApplication)
 	mux.HandleFunc("GET /v1/projects/{id}/services", h.listServices)
 	mux.HandleFunc("POST /v1/applications/{id}/start", h.startApplication)
 	mux.HandleFunc("POST /v1/applications/{id}/stop", h.stopApplication)
+	mux.HandleFunc("POST /v1/applications/{id}/restart", h.restartApplication)
 	mux.HandleFunc("POST /v1/services/{id}/start", h.startService)
 	mux.HandleFunc("POST /v1/services/{id}/stop", h.stopService)
+	mux.HandleFunc("POST /v1/services/{id}/restart", h.restartService)
 
 	return requireToken(token, mux)
 }
