@@ -119,3 +119,13 @@ export function StartProject(name: string, recipeID: string, options: { [_ in st
 export function StartProjectAs(actor: activity$0.Actor, name: string, recipeID: string, options: { [_ in string]?: string } | null, tools: { [_ in string]?: string } | null): $CancellablePromise<$models.Job> {
     return $Call.ByID(2993360836, actor, name, recipeID, options, tools);
 }
+
+/**
+ * StartProjectAtAs scaffolds a recipe into a folder the operator named and
+ * registers the project there only after the installer's files prove the
+ * framework was created. It is the `scaffold <recipe> --dir <path>` form: the
+ * folder becomes the project's root, so no workspace path is allocated.
+ */
+export function StartProjectAtAs(actor: activity$0.Actor, name: string, recipeID: string, root: string, options: { [_ in string]?: string } | null, tools: { [_ in string]?: string } | null): $CancellablePromise<$models.Job> {
+    return $Call.ByID(1504314649, actor, name, recipeID, root, options, tools);
+}

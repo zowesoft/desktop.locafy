@@ -278,6 +278,100 @@ func (s *Service) StartProjectAs(actor activity.Actor, name string, recipeID str
 	return s.manager.Start(spec)
 }
 
+// StartProjectAtAs scaffolds a recipe into a folder the operator named and
+// registers the project there only after the installer's files prove the
+// framework was created. It is the `scaffold <recipe> --dir <path>` form: the
+// folder becomes the project's root, so no workspace path is allocated.
+func (s *Service) StartProjectAtAs(actor activity.Actor, name string, recipeID string, root string, options map[string]string, tools map[string]string) (Job, error) {
+	recipe, err := s.catalogue.Find(recipeID)
+	if err != nil {
+		return Job{}, err
+	}
+	resolved, err := ResolveOptions(recipe, options)
+	if err != nil {
+		return Job{}, err
+	}
+
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return Job{}, fmt.Errorf("%w: a folder is required", ErrDestinationInvalid)
+	}
+	target, err := filepath.Abs(root)
+	if err != nil {
+		return Job{}, fmt.Errorf("%w: %q", ErrDestinationInvalid, root)
+	}
+	if strings.TrimSpace(name) == "" {
+		name = filepath.Base(target)
+	}
+	state, err := InspectTarget(target)
+	if err != nil {
+		return Job{}, err
+	}
+	if state.Exists {
+		if !state.Empty {
+			return Job{}, ErrTargetNotEmpty
+		}
+		for _, command := range recipe.Commands {
+			if command.Cwd == "parent" {
+				return Job{}, fmt.Errorf("%w: %s installs into a folder it creates", ErrTargetNotEmpty, recipe.Label)
+			}
+		}
+	}
+
+	statuses, present, paths := Probe(recipe, resolved, tools)
+	if err := requireReady(statuses); err != nil {
+		return Job{}, err
+	}
+	steps, err := buildBoundSteps(recipe, resolved, present, paths, target)
+	if err != nil {
+		return Job{}, err
+	}
+	if !state.Exists && hasInsideSteps(recipe) {
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			return Job{}, fmt.Errorf("create %q: %w", target, err)
+		}
+	}
+
+	spec := RunSpec{
+		RecipeID:      recipe.ID,
+		Directory:     ".",
+		Target:        target,
+		Steps:         steps,
+		Verify:        recipe.Verify,
+		CreatedTarget: !state.Exists,
+	}
+	spec.OnSuccess = func(job Job) error {
+		project, err := projects.RegisterManagedAtAs(s.database, name, target, actor)
+		if err != nil {
+			return err
+		}
+		if _, err := s.database.Exec(`UPDATE scaffold_jobs SET project_id = ? WHERE id = ?`, project.ID, job.ID); err != nil {
+			return fmt.Errorf("record the scaffolded project: %w", err)
+		}
+		marker := ""
+		if len(recipe.Verify) > 0 {
+			marker = recipe.Verify[0]
+		}
+		input := applications.CreateInput{
+			Name:            project.Name,
+			Directory:       ".",
+			Language:        recipe.Language,
+			Framework:       recipe.Framework,
+			Marker:          marker,
+			StartCommand:    recipe.Application.StartCommand,
+			StopCommand:     recipe.Application.StopCommand,
+			Source:          applications.SourceDetected,
+			ScaffoldRecipe:  recipe.ID,
+			ScaffoldOptions: encodeOptions(resolved),
+		}
+		if _, err := applications.CreateAs(s.database, project.ID, input, actor); err != nil {
+			return err
+		}
+		return nil
+	}
+	return s.manager.Start(spec)
+}
+
 // Job returns a job's state and output.
 func (s *Service) Job(jobID string) (JobResult, error) {
 	job, lines, err := s.manager.Get(jobID)

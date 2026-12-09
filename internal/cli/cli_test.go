@@ -56,6 +56,7 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 		{[]string{"scaffold"}, http.MethodGet, "/v1/scaffolds/recipes"},
 		{[]string{"scaffold", "status", "j1"}, http.MethodGet, "/v1/scaffolds/j1"},
 		{[]string{"scaffold", "laravel", "--name", "Demo"}, http.MethodPost, "/v1/scaffolds"},
+		{[]string{"scaffold", "django", "--dir", "demo-app"}, http.MethodPost, "/v1/scaffolds"},
 		{[]string{"scaffold", "p1", "laravel", "--dir", "web"}, http.MethodPost, "/v1/projects/p1/scaffolds"},
 	}
 	for _, testCase := range cases {
@@ -158,6 +159,16 @@ func TestScaffoldSendsItsRecipeFolderAndOptions(t *testing.T) {
 	}
 	if seen["name"] != "Demo" || seen["recipe"] != "laravel" {
 		t.Fatalf("body = %v, want the name and the recipe", seen)
+	}
+
+	// `scaffold <recipe> --dir <path>` names the folder as the destination and
+	// the project after the folder.
+	seen = nil
+	if code := RunWithClient(client, []string{"scaffold", "django", "--dir", "/tmp/work/my-app"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if seen["path"] != "/tmp/work/my-app" || seen["name"] != "my-app" || seen["recipe"] != "django" {
+		t.Fatalf("body = %v, want the path, the folder's name and the recipe", seen)
 	}
 }
 

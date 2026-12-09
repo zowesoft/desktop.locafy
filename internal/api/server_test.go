@@ -128,6 +128,8 @@ func (f *fakeDomains) RemoveHostnameAs(_ activity.Actor, hostname string) error 
 type fakeScaffolds struct {
 	started          scaffold.Job
 	startedProject   scaffold.Job
+	startedAt        scaffold.Job
+	startedRoot      string
 	startedRecipe    string
 	startedDirectory string
 	startedName      string
@@ -157,6 +159,14 @@ func (f *fakeScaffolds) StartProjectAs(actor activity.Actor, name string, recipe
 	f.startedRecipe = recipeID
 	f.startedOptions = options
 	return f.startedProject, f.err
+}
+
+func (f *fakeScaffolds) StartProjectAtAs(actor activity.Actor, _ string, recipeID string, root string, options map[string]string, _ map[string]string) (scaffold.Job, error) {
+	f.actor = actor
+	f.startedRoot = root
+	f.startedRecipe = recipeID
+	f.startedOptions = options
+	return f.startedAt, f.err
 }
 
 func (f *fakeScaffolds) Job(string) (scaffold.JobResult, error) {
@@ -214,6 +224,7 @@ func testDeps(t *testing.T) (Dependencies, fakes) {
 		scaffold: &fakeScaffolds{
 			started:        scaffold.Job{ID: "j1", ProjectID: "p1", RecipeID: "laravel", Directory: "web", TargetPath: "/tmp/demo/web", Status: "running"},
 			startedProject: scaffold.Job{ID: "j2", RecipeID: "laravel", TargetPath: "/tmp/work/Demo", Status: "running", CreatedTarget: true},
+			startedAt:      scaffold.Job{ID: "j3", RecipeID: "django", TargetPath: "/tmp/work/app", Status: "queued", CreatedTarget: true},
 			job:            scaffold.JobResult{Job: scaffold.Job{ID: "j1", RecipeID: "laravel", Status: "succeeded", TargetPath: "/tmp/demo/web"}, Lines: []string{"composer create-project"}},
 		},
 		proxy: &fakeProxy{status: network.ProxyStatus{Running: true, HTTPAddress: "127.0.0.1:80", HTTPSAddress: "127.0.0.1:443", Routes: 2}},
@@ -630,6 +641,19 @@ func TestScaffoldRoutesListRunAndReport(t *testing.T) {
 	}
 	if made.scaffold.startedName != "Demo" {
 		t.Fatalf("name = %q, want the body's own name", made.scaffold.startedName)
+	}
+
+	// A path scaffolds into that folder and takes the folder's name unless one
+	// is given.
+	recorder = requestBody(t, handler, http.MethodPost, "/v1/scaffolds", "token", `{"recipe":"django","path":"/tmp/work/app"}`)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("path: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if made.scaffold.startedRoot != "/tmp/work/app" {
+		t.Fatalf("root = %q, want the body's path", made.scaffold.startedRoot)
+	}
+	if made.scaffold.actor != activity.ActorCLI {
+		t.Fatalf("actor = %q, want cli", made.scaffold.actor)
 	}
 
 	recorder = request(t, handler, http.MethodGet, "/v1/scaffolds/j1", "token")

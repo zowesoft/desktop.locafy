@@ -126,6 +126,7 @@ type Scaffolds interface {
 	Recipes() []scaffold.Recipe
 	StartAs(actor activity.Actor, projectID string, recipeID string, directory string, options map[string]string, tools map[string]string) (scaffold.Job, error)
 	StartProjectAs(actor activity.Actor, name string, recipeID string, options map[string]string, tools map[string]string) (scaffold.Job, error)
+	StartProjectAtAs(actor activity.Actor, name string, recipeID string, root string, options map[string]string, tools map[string]string) (scaffold.Job, error)
 	Job(jobID string) (scaffold.JobResult, error)
 }
 

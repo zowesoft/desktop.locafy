@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -185,11 +186,15 @@ type scaffoldView struct {
 // an application inside that project; the same body on /v1/scaffolds means a
 // new managed project named by Name.
 type scaffoldInput struct {
-	Recipe    string            `json:"recipe"`
-	Directory string            `json:"directory"`
-	Name      string            `json:"name"`
-	Options   map[string]string `json:"options"`
-	Tools     map[string]string `json:"tools"`
+	Recipe    string `json:"recipe"`
+	Directory string `json:"directory"`
+	Name      string `json:"name"`
+	// Path is the folder a new project is scaffolded into. It is the
+	// `scaffold <recipe> --dir <path>` form; without it the project goes into
+	// the workspace under Name.
+	Path    string            `json:"path"`
+	Options map[string]string `json:"options"`
+	Tools   map[string]string `json:"tools"`
 }
 
 func viewRecipe(recipe scaffold.Recipe) recipeView {
@@ -498,14 +503,25 @@ func (h *handlers) startScaffold(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, viewScaffold(scaffold.JobResult{Job: job}))
 }
 
-// startScaffoldProject runs a recipe into a new managed project.
+// startScaffoldProject runs a recipe into a new managed project, either in the
+// workspace (Name) or in a folder the caller named (Path).
 func (h *handlers) startScaffoldProject(w http.ResponseWriter, r *http.Request) {
 	var input scaffoldInput
 	if err := decodeBody(r, &input); err != nil {
 		h.invalid(w, err)
 		return
 	}
-	job, err := h.deps.Scaffolds.StartProjectAs(h.actor(r), input.Name, input.Recipe, input.Options, input.Tools)
+	var job scaffold.Job
+	var err error
+	if input.Path != "" {
+		name := input.Name
+		if name == "" {
+			name = filepath.Base(filepath.Clean(input.Path))
+		}
+		job, err = h.deps.Scaffolds.StartProjectAtAs(h.actor(r), name, input.Recipe, input.Path, input.Options, input.Tools)
+	} else {
+		job, err = h.deps.Scaffolds.StartProjectAs(h.actor(r), input.Name, input.Recipe, input.Options, input.Tools)
+	}
 	if err != nil {
 		h.failed(w, err)
 		return

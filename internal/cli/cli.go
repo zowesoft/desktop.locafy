@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -403,10 +404,18 @@ func scaffoldRoute(args []string) (request, error) {
 	case len(positional) == 2 && positional[0] == "status":
 		return request{http.MethodGet, "/v1/scaffolds/" + url.PathEscape(positional[1]), nil}, nil
 	case len(positional) == 1:
+		// `scaffold <recipe> --dir <path>` puts a new project at that folder;
+		// --name puts it in the workspace under that name.
+		if values["dir"] != "" && values["name"] == "" {
+			values["name"] = filepath.Base(filepath.Clean(values["dir"]))
+		}
 		if values["name"] == "" {
-			return request{}, fmt.Errorf("scaffold needs a project id and a recipe, or --name for a new project")
+			return request{}, fmt.Errorf("scaffold needs a project id and a recipe, or --dir for a new project")
 		}
 		body := map[string]any{"recipe": positional[0], "name": values["name"]}
+		if values["dir"] != "" {
+			body["path"] = values["dir"]
+		}
 		if len(options) > 0 {
 			body["options"] = options
 		}
@@ -689,6 +698,8 @@ Usage:
   locafy scaffold <projectId> <recipe> --dir <dir>
                                     scaffold an application into a project
                                     [--option key=value] [--tool name=path]
+  locafy scaffold <recipe> --dir <path>
+                                    scaffold a new project at that folder
   locafy scaffold <recipe> --name <name>
                                     scaffold a new managed project
   locafy scaffold status <jobId>    one scaffold run and its output
