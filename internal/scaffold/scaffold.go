@@ -128,6 +128,14 @@ var (
 	ErrToolMissing = errors.New("a required tool is not installed")
 	// ErrTargetNotEmpty is returned rather than overwriting existing files.
 	ErrTargetNotEmpty = errors.New("the destination folder is not empty")
+
+	// ErrJobNotFound is a scaffold id this run does not hold: jobs live in
+	// memory, so a job from a previous run of the engine is gone.
+	ErrJobNotFound = errors.New("scaffold job not found")
+
+	// ErrNothingToDiscard is a folder Locafy did not create for a failed job,
+	// which it must never remove.
+	ErrNothingToDiscard = errors.New("only a failed scaffold's own folder can be removed")
 )
 
 var (

@@ -403,6 +403,8 @@ func scaffoldRoute(args []string) (request, error) {
 		return request{http.MethodGet, "/v1/scaffolds/recipes", nil}, nil
 	case len(positional) == 2 && positional[0] == "status":
 		return request{http.MethodGet, "/v1/scaffolds/" + url.PathEscape(positional[1]), nil}, nil
+	case len(positional) == 2 && (positional[0] == "cancel" || positional[0] == "discard"):
+		return request{http.MethodPost, "/v1/scaffolds/" + url.PathEscape(positional[1]) + "/" + positional[0], nil}, nil
 	case len(positional) == 1:
 		// `scaffold <recipe> --dir <path>` puts a new project at that folder;
 		// --name puts it in the workspace under that name.
@@ -572,6 +574,18 @@ func printHuman(args []string, body []byte, out io.Writer) error {
 			}
 			return nil
 		}
+		if len(args) == 3 && args[1] == "cancel" {
+			var job struct {
+				ID       string `json:"id"`
+				RecipeID string `json:"recipeId"`
+				Status   string `json:"status"`
+			}
+			if err := json.Unmarshal(body, &job); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "%s  %s  %s\n", job.ID, job.RecipeID, job.Status)
+			return nil
+		}
 		if len(args) == 3 && args[1] == "status" {
 			var job struct {
 				ID         string   `json:"id"`
@@ -703,6 +717,8 @@ Usage:
   locafy scaffold <recipe> --name <name>
                                     scaffold a new managed project
   locafy scaffold status <jobId>    one scaffold run and its output
+  locafy scaffold cancel <jobId>    stop a running scaffold
+  locafy scaffold discard <jobId>   remove a failed scaffold's own folder
   locafy mcp [--allow-writes]       MCP server on stdio, read-only by default
   locafy logs <projectId> [--app <id>] [--lines <n>]
                                     recent output of a project

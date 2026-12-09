@@ -134,6 +134,8 @@ type fakeScaffolds struct {
 	startedDirectory string
 	startedName      string
 	startedOptions   map[string]string
+	cancelled        string
+	discarded        string
 	actor            activity.Actor
 	job              scaffold.JobResult
 	err              error
@@ -171,6 +173,16 @@ func (f *fakeScaffolds) StartProjectAtAs(actor activity.Actor, _ string, recipeI
 
 func (f *fakeScaffolds) Job(string) (scaffold.JobResult, error) {
 	return f.job, f.err
+}
+
+func (f *fakeScaffolds) Cancel(jobID string) error {
+	f.cancelled = jobID
+	return f.err
+}
+
+func (f *fakeScaffolds) Discard(jobID string) error {
+	f.discarded = jobID
+	return f.err
 }
 
 type fakeProxy struct {
@@ -574,6 +586,49 @@ func TestAMutationThroughTheAPIIsRecordedAsTheCLI(t *testing.T) {
 	}
 	if actor != string(activity.ActorCLI) || action != "Project created" {
 		t.Fatalf("entry = %q by %q, want Project created by cli", action, actor)
+	}
+}
+
+// Cancel answers with the job in its new state; discard answers 204, and both
+// use the same 404 and 409 mapping as the other verbs.
+func TestScaffoldCancelAndDiscard(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "token")
+
+	recorder := request(t, handler, http.MethodPost, "/v1/scaffolds/j1/cancel", "token")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("cancel: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if made.scaffold.cancelled != "j1" {
+		t.Fatalf("cancelled = %q, want j1", made.scaffold.cancelled)
+	}
+	var job scaffoldView
+	if err := json.Unmarshal(recorder.Body.Bytes(), &job); err != nil {
+		t.Fatalf("decode job: %v", err)
+	}
+	if job.Status != "succeeded" {
+		t.Fatalf("job = %+v, want the job's own state", job)
+	}
+
+	recorder = request(t, handler, http.MethodPost, "/v1/scaffolds/j1/discard", "token")
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("discard: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if made.scaffold.discarded != "j1" {
+		t.Fatalf("discarded = %q, want j1", made.scaffold.discarded)
+	}
+
+	made.scaffold.err = scaffold.ErrJobNotFound
+	if recorder := request(t, handler, http.MethodPost, "/v1/scaffolds/gone/cancel", "token"); recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 for a job this run does not hold", recorder.Code)
+	}
+	if recorder := request(t, handler, http.MethodPost, "/v1/scaffolds/gone/discard", "token"); recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", recorder.Code)
+	}
+
+	made.scaffold.err = scaffold.ErrNothingToDiscard
+	if recorder := request(t, handler, http.MethodPost, "/v1/scaffolds/j1/discard", "token"); recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 for a folder Locafy did not create", recorder.Code)
 	}
 }
 

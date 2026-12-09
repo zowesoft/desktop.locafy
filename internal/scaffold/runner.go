@@ -311,7 +311,7 @@ func (m *Manager) Get(id string) (Job, []string, error) {
 	defer m.mu.Unlock()
 	live, ok := m.jobs[id]
 	if !ok {
-		return Job{}, nil, fmt.Errorf("scaffold job not found")
+		return Job{}, nil, ErrJobNotFound
 	}
 	return live.job, append([]string(nil), live.lines...), nil
 }
@@ -322,7 +322,7 @@ func (m *Manager) Cancel(id string) error {
 	live, ok := m.jobs[id]
 	m.mu.Unlock()
 	if !ok {
-		return fmt.Errorf("scaffold job not found")
+		return ErrJobNotFound
 	}
 	if live.job.Status != JobRunning && live.job.Status != JobQueued {
 		return nil
@@ -389,7 +389,7 @@ func newJobID() string {
 // when the destination already existed.
 func Discard(job Job) error {
 	if job.Status == JobSucceeded || !job.CreatedTarget {
-		return errors.New("only a failed scaffold's own folder can be removed")
+		return ErrNothingToDiscard
 	}
 	cleaned := filepath.Clean(job.TargetPath)
 	if cleaned == "" || cleaned == string(filepath.Separator) {

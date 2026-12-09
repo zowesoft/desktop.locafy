@@ -128,6 +128,8 @@ type Scaffolds interface {
 	StartProjectAs(actor activity.Actor, name string, recipeID string, options map[string]string, tools map[string]string) (scaffold.Job, error)
 	StartProjectAtAs(actor activity.Actor, name string, recipeID string, root string, options map[string]string, tools map[string]string) (scaffold.Job, error)
 	Job(jobID string) (scaffold.JobResult, error)
+	Cancel(jobID string) error
+	Discard(jobID string) error
 }
 
 // Proxy reports the local proxy's listeners and route count. The network
@@ -261,6 +263,8 @@ func Handler(deps Dependencies, token string) http.Handler {
 	mux.HandleFunc("POST /v1/scaffolds", h.startScaffoldProject)
 	mux.HandleFunc("POST /v1/projects/{id}/scaffolds", h.startScaffold)
 	mux.HandleFunc("GET /v1/scaffolds/{id}", h.getScaffold)
+	mux.HandleFunc("POST /v1/scaffolds/{id}/cancel", h.cancelScaffold)
+	mux.HandleFunc("POST /v1/scaffolds/{id}/discard", h.discardScaffold)
 	mux.HandleFunc("POST /v1/applications/{id}/start", h.startApplication)
 	mux.HandleFunc("POST /v1/applications/{id}/stop", h.stopApplication)
 	mux.HandleFunc("POST /v1/applications/{id}/restart", h.restartApplication)

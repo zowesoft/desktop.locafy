@@ -55,6 +55,8 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 		{[]string{"domain", "rm", "api.demo.test"}, http.MethodDelete, "/v1/domains/api.demo.test"},
 		{[]string{"scaffold"}, http.MethodGet, "/v1/scaffolds/recipes"},
 		{[]string{"scaffold", "status", "j1"}, http.MethodGet, "/v1/scaffolds/j1"},
+		{[]string{"scaffold", "cancel", "j1"}, http.MethodPost, "/v1/scaffolds/j1/cancel"},
+		{[]string{"scaffold", "discard", "j1"}, http.MethodPost, "/v1/scaffolds/j1/discard"},
 		{[]string{"scaffold", "laravel", "--name", "Demo"}, http.MethodPost, "/v1/scaffolds"},
 		{[]string{"scaffold", "django", "--dir", "demo-app"}, http.MethodPost, "/v1/scaffolds"},
 		{[]string{"scaffold", "p1", "laravel", "--dir", "web"}, http.MethodPost, "/v1/projects/p1/scaffolds"},
@@ -213,6 +215,33 @@ func TestStatusJsonKeepsTheProxyObject(t *testing.T) {
 	}
 	if strings.TrimSpace(out.String()) != body {
 		t.Fatalf("output = %q, want the engine's body unchanged", out.String())
+	}
+}
+
+// Cancelling answers with the job in its new state; discarding answers 204 and
+// prints nothing, like the other removals.
+func TestScaffoldCancelAndDiscardRender(t *testing.T) {
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/discard") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"j1","recipeId":"django","status":"cancelled"}`))
+	})
+	var out, errOut bytes.Buffer
+	if code := RunWithClient(client, []string{"scaffold", "cancel", "j1"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "j1") || !strings.Contains(out.String(), "cancelled") {
+		t.Fatalf("output = %q, want the job's id and its new state", out.String())
+	}
+
+	out.Reset()
+	if code := RunWithClient(client, []string{"scaffold", "discard", "j1"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("output = %q, want nothing for a removal", out.String())
 	}
 }
 

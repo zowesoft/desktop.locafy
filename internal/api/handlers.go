@@ -529,6 +529,33 @@ func (h *handlers) startScaffoldProject(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusAccepted, viewScaffold(scaffold.JobResult{Job: job}))
 }
 
+// cancelScaffold stops a running install and its child processes. The job is
+// answered in its new state, so a caller sees the same shape as the status
+// route rather than a bare acknowledgement.
+func (h *handlers) cancelScaffold(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := h.deps.Scaffolds.Cancel(id); err != nil {
+		h.failed(w, err)
+		return
+	}
+	result, err := h.deps.Scaffolds.Job(id)
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewScaffold(result))
+}
+
+// discardScaffold removes the folder Locafy created for a failed run. A
+// successful run and a folder Locafy did not create are refused.
+func (h *handlers) discardScaffold(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Scaffolds.Discard(r.PathValue("id")); err != nil {
+		h.failed(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *handlers) getScaffold(w http.ResponseWriter, r *http.Request) {
 	result, err := h.deps.Scaffolds.Job(r.PathValue("id"))
 	if err != nil {
@@ -629,7 +656,7 @@ func (h *handlers) invalid(w http.ResponseWriter, err error) {
 // else is the engine's own failure.
 func (h *handlers) failed(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, projects.ErrNotFound), errors.Is(err, applications.ErrNotFound), errors.Is(err, services.ErrNotFound), errors.Is(err, network.ErrDomainNotFound), errors.Is(err, scaffold.ErrRecipeNotFound):
+	case errors.Is(err, projects.ErrNotFound), errors.Is(err, applications.ErrNotFound), errors.Is(err, services.ErrNotFound), errors.Is(err, network.ErrDomainNotFound), errors.Is(err, scaffold.ErrRecipeNotFound), errors.Is(err, scaffold.ErrJobNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case isRefusal(err):
 		writeError(w, http.StatusConflict, "refused", err.Error())
@@ -676,7 +703,8 @@ func isRefusal(err error) bool {
 		errors.Is(err, scaffold.ErrOptionInvalid) ||
 		errors.Is(err, scaffold.ErrDestinationInvalid) ||
 		errors.Is(err, scaffold.ErrToolMissing) ||
-		errors.Is(err, scaffold.ErrTargetNotEmpty)
+		errors.Is(err, scaffold.ErrTargetNotEmpty) ||
+		errors.Is(err, scaffold.ErrNothingToDiscard)
 }
 
 type errorBody struct {
