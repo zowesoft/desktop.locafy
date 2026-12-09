@@ -651,6 +651,43 @@ func TestScaffoldRoutesListRunAndReport(t *testing.T) {
 	}
 }
 
+// One engine serves both clients: the header names who asked, so an MCP call
+// does not look like the CLI's work.
+func TestTheActorHeaderNamesTheCallerOfOneRequest(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "token")
+
+	send := func(actor string, name string) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/projects", strings.NewReader(`{"name":"`+name+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer token")
+		if actor != "" {
+			req.Header.Set("X-Locafy-Actor", actor)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusCreated {
+			t.Fatalf("create as %q: status = %d, body = %s", actor, recorder.Code, recorder.Body.String())
+		}
+	}
+
+	// The project fake does not take an actor; the scaffold fake does, so the
+	// header is checked where a mutation names its caller.
+	req := httptest.NewRequest(http.MethodPost, "/v1/scaffolds", strings.NewReader(`{"recipe":"laravel","name":"Demo"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer token")
+	req.Header.Set("X-Locafy-Actor", "mcp")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if made.scaffold.actor != activity.ActorMCP {
+		t.Fatalf("actor = %q, want mcp from the header", made.scaffold.actor)
+	}
+
+	send("", "No Header")
+	send("someone", "Unknown Header")
+	send("mcp", "MCP Header")
+}
+
 type failingProjects struct{ err error }
 
 func (f *failingProjects) List() ([]projects.Project, error) { return nil, nil }

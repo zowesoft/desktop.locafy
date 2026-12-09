@@ -267,7 +267,23 @@ func Handler(deps Dependencies, token string) http.Handler {
 	mux.HandleFunc("POST /v1/services/{id}/stop", h.stopService)
 	mux.HandleFunc("POST /v1/services/{id}/restart", h.restartService)
 
-	return requireToken(token, mux)
+	return requireToken(token, withActor(mux))
+}
+
+// actorContextKey carries the actor a single request named.
+type actorContextKey struct{}
+
+// withActor lets one request say who asked, so an MCP server and the CLI can
+// share the engine without every mutation looking like the CLI's. The token is
+// the authorisation; the header only names the client.
+func withActor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		named := activity.Actor(strings.TrimSpace(r.Header.Get("X-Locafy-Actor")))
+		if named.Known() {
+			r = r.WithContext(context.WithValue(r.Context(), actorContextKey{}, named))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // requireToken refuses every request that does not carry the token this run of

@@ -1,0 +1,365 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// tool is one MCP tool: its schema, whether it changes anything, and the API
+// call behind it. A tool that changes something is listed and called only when
+// the server was started with --allow-writes.
+type tool struct {
+	name        string
+	description string
+	write       bool
+	schema      map[string]any
+	call        func(c *Client, args map[string]any) (json.RawMessage, error)
+}
+
+// object builds a tool's input schema. A property is written as "name:type" and
+// name? marks it optional; every other property is required.
+func object(properties ...string) map[string]any {
+	fields := map[string]any{}
+	required := []string{}
+	for _, property := range properties {
+		name, kind, _ := strings.Cut(property, ":")
+		optional := strings.HasSuffix(name, "?")
+		name = strings.TrimSuffix(name, "?")
+		body := map[string]any{"type": kind}
+		if kind == "object" {
+			body["additionalProperties"] = map[string]any{"type": "string"}
+		}
+		fields[name] = body
+		if !optional {
+			required = append(required, name)
+		}
+	}
+	schema := map[string]any{"type": "object", "properties": fields, "additionalProperties": false}
+	if len(required) > 0 {
+		sort.Strings(required)
+		schema["required"] = required
+	}
+	return schema
+}
+
+var tools = []tool{
+	{
+		name:        "locafy_status",
+		description: "Engine state: version, start time, and the local proxy's listeners and route count.",
+		schema:      object(),
+		call: func(c *Client, _ map[string]any) (json.RawMessage, error) {
+			return c.call("GET", "/v1/health", nil)
+		},
+	},
+	{
+		name:        "locafy_list_projects",
+		description: "Every project with its id, root folder, kind and derived lifecycle.",
+		schema:      object(),
+		call: func(c *Client, _ map[string]any) (json.RawMessage, error) {
+			return c.call("GET", "/v1/projects", nil)
+		},
+	},
+	{
+		name:        "locafy_get_project",
+		description: "One project by id or unique name, with its record and derived lifecycle.",
+		schema:      object("project:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			id, err := resolveProject(c, text(args, "project"))
+			if err != nil {
+				return nil, err
+			}
+			return c.call("GET", "/v1/projects/"+id, nil)
+		},
+	},
+	{
+		name:        "locafy_list_applications",
+		description: "The applications recorded for a project, with directory, framework, port and state.",
+		schema:      object("project:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			id, err := resolveProject(c, text(args, "project"))
+			if err != nil {
+				return nil, err
+			}
+			return c.call("GET", "/v1/projects/"+id+"/applications", nil)
+		},
+	},
+	{
+		name:        "locafy_list_services",
+		description: "The services attached to a project, with engine, port and state.",
+		schema:      object("project:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			id, err := resolveProject(c, text(args, "project"))
+			if err != nil {
+				return nil, err
+			}
+			return c.call("GET", "/v1/projects/"+id+"/services", nil)
+		},
+	},
+	{
+		name:        "locafy_list_domains",
+		description: "The local hostnames assigned in a project, with their application and port.",
+		schema:      object("project:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			id, err := resolveProject(c, text(args, "project"))
+			if err != nil {
+				return nil, err
+			}
+			return c.call("GET", "/v1/projects/"+id+"/domains", nil)
+		},
+	},
+	{
+		name:        "locafy_read_logs",
+		description: "Recent captured output for a project, newest last. Optionally one application and a line count.",
+		schema:      object("project:string", "application?:string", "lines?:integer"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			id, err := resolveProject(c, text(args, "project"))
+			if err != nil {
+				return nil, err
+			}
+			query := "?lines=" + number(args, "lines", 200)
+			if application := text(args, "application"); application != "" {
+				query += "&application=" + urlQuery(application)
+			}
+			return c.call("GET", "/v1/projects/"+id+"/logs"+query, nil)
+		},
+	},
+	{
+		name:        "locafy_list_recipes",
+		description: "The framework recipes a scaffold can run, with their options and allowed values.",
+		schema:      object(),
+		call: func(c *Client, _ map[string]any) (json.RawMessage, error) {
+			return c.call("GET", "/v1/scaffolds/recipes", nil)
+		},
+	},
+	{
+		name:        "locafy_scaffold_status",
+		description: "One scaffold run: its state, error and the output captured so far.",
+		schema:      object("job:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return c.call("GET", "/v1/scaffolds/"+urlPath(text(args, "job")), nil)
+		},
+	},
+
+	// Writes. Listed only with --allow-writes.
+	{
+		name:        "locafy_create_project",
+		description: "Create a project from a name, or from a folder when path is given.",
+		write:       true,
+		schema:      object("name:string", "path?:string", "kind?:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			body := map[string]any{"name": text(args, "name")}
+			if path := text(args, "path"); path != "" {
+				body["path"] = path
+			}
+			if kind := text(args, "kind"); kind != "" {
+				body["kind"] = kind
+			}
+			return c.call("POST", "/v1/projects", body)
+		},
+	},
+	{
+		name:        "locafy_import_project",
+		description: "Register an existing folder as a linked project.",
+		write:       true,
+		schema:      object("path:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return c.call("POST", "/v1/projects", map[string]any{"path": text(args, "path"), "kind": "linked"})
+		},
+	},
+	{
+		name:        "locafy_add_application",
+		description: "Record an application in a project without starting it.",
+		write:       true,
+		schema:      object("project:string", "name:string", "directory:string", "startCommand?:string", "stopCommand?:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			id, err := resolveProject(c, text(args, "project"))
+			if err != nil {
+				return nil, err
+			}
+			body := map[string]any{"name": text(args, "name"), "directory": text(args, "directory")}
+			if command := text(args, "startCommand"); command != "" {
+				body["startCommand"] = command
+			}
+			if command := text(args, "stopCommand"); command != "" {
+				body["stopCommand"] = command
+			}
+			return c.call("POST", "/v1/projects/"+id+"/applications", body)
+		},
+	},
+	{
+		name:        "locafy_start_project",
+		description: "Start every component of a project in dependency order and report what started.",
+		write:       true,
+		schema:      object("project:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return projectAction(c, "start", text(args, "project"))
+		},
+	},
+	{
+		name:        "locafy_stop_project",
+		description: "Stop every running component of a project and report what stopped.",
+		write:       true,
+		schema:      object("project:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return projectAction(c, "stop", text(args, "project"))
+		},
+	},
+	{
+		name:        "locafy_restart_project",
+		description: "Stop then start every component of a project and report what changed.",
+		write:       true,
+		schema:      object("project:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return projectAction(c, "restart", text(args, "project"))
+		},
+	},
+	{
+		name:        "locafy_start_application",
+		description: "Start one application by id.",
+		write:       true,
+		schema:      object("application:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return applicationAction(c, "start", text(args, "application"))
+		},
+	},
+	{
+		name:        "locafy_stop_application",
+		description: "Stop one application by id.",
+		write:       true,
+		schema:      object("application:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return applicationAction(c, "stop", text(args, "application"))
+		},
+	},
+	{
+		name:        "locafy_assign_domain",
+		description: "Give an application a local hostname, routed through the proxy.",
+		write:       true,
+		schema:      object("project:string", "application:string", "hostname:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			id, err := resolveProject(c, text(args, "project"))
+			if err != nil {
+				return nil, err
+			}
+			return c.call("POST", "/v1/projects/"+id+"/domains", map[string]any{
+				"applicationId": text(args, "application"),
+				"hostname":      text(args, "hostname"),
+			})
+		},
+	},
+	{
+		name:        "locafy_scaffold",
+		description: "Run a framework recipe into a folder of a project, or into a new project when name is given. Returns the job at once; read it with locafy_scaffold_status.",
+		write:       true,
+		schema:      object("recipe:string", "project?:string", "directory?:string", "name?:string", "options?:object"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			body := map[string]any{"recipe": text(args, "recipe")}
+			if options, ok := args["options"].(map[string]any); ok && len(options) > 0 {
+				body["options"] = options
+			}
+			if name := text(args, "name"); name != "" {
+				body["name"] = name
+				return c.call("POST", "/v1/scaffolds", body)
+			}
+			project := text(args, "project")
+			if project == "" {
+				return nil, fmt.Errorf("scaffold needs a project, or a name for a new project")
+			}
+			id, err := resolveProject(c, project)
+			if err != nil {
+				return nil, err
+			}
+			body["directory"] = text(args, "directory")
+			return c.call("POST", "/v1/projects/"+id+"/scaffolds", body)
+		},
+	},
+}
+
+// visibleTools returns the tools this run may offer: a read-only server hides
+// every tool that would change something.
+func visibleTools(allowWrites bool) []tool {
+	visible := make([]tool, 0, len(tools))
+	for _, candidate := range tools {
+		if candidate.write && !allowWrites {
+			continue
+		}
+		visible = append(visible, candidate)
+	}
+	return visible
+}
+
+// findTool answers with the tool's definition and whether this run may call it.
+func findTool(name string, allowWrites bool) (tool, bool) {
+	for _, candidate := range tools {
+		if candidate.name != name {
+			continue
+		}
+		if candidate.write && !allowWrites {
+			return tool{}, false
+		}
+		return candidate, true
+	}
+	return tool{}, false
+}
+
+func projectAction(c *Client, verb string, reference string) (json.RawMessage, error) {
+	id, err := resolveProject(c, reference)
+	if err != nil {
+		return nil, err
+	}
+	return c.call("POST", "/v1/projects/"+id+"/"+verb, nil)
+}
+
+func applicationAction(c *Client, verb string, id string) (json.RawMessage, error) {
+	if strings.TrimSpace(id) == "" {
+		return nil, fmt.Errorf("application is required")
+	}
+	return c.call("POST", "/v1/applications/"+urlPath(id)+"/"+verb, nil)
+}
+
+// resolveProject accepts an id or a unique name, because a model reads names
+// more often than it remembers ids.
+func resolveProject(c *Client, reference string) (string, error) {
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return "", fmt.Errorf("project is required")
+	}
+	body, err := c.call("GET", "/v1/projects", nil)
+	if err != nil {
+		return "", err
+	}
+	var list []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return "", fmt.Errorf("read the project list: %w", err)
+	}
+	matches := []string{}
+	for _, project := range list {
+		if project.ID == reference || strings.EqualFold(project.Name, reference) {
+			matches = append(matches, project.ID)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		return "", fmt.Errorf("no project matches %q", reference)
+	}
+	return "", fmt.Errorf("%q names more than one project; use its id", reference)
+}
+
+func text(args map[string]any, name string) string {
+	value, _ := args[name].(string)
+	return value
+}
+
+func number(args map[string]any, name string, fallback int) string {
+	if value, ok := args[name].(float64); ok && value > 0 {
+		return fmt.Sprintf("%d", int(value))
+	}
+	return fmt.Sprintf("%d", fallback)
+}

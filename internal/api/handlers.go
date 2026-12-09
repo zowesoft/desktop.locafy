@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/network"
@@ -253,6 +254,15 @@ type logsView struct {
 	Entries   []logs.Entry `json:"entries"`
 }
 
+// actor names who asked for this request: the header when it named a known
+// client, and the listener's default otherwise.
+func (h *handlers) actor(r *http.Request) activity.Actor {
+	if named, ok := r.Context().Value(actorContextKey{}).(activity.Actor); ok {
+		return named
+	}
+	return h.deps.Actor
+}
+
 func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
 	body := map[string]any{
 		"status":    "ok",
@@ -302,9 +312,9 @@ func (h *handlers) createProject(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch kind {
 	case projects.KindManaged:
-		project, err = h.deps.Projects.CreateAs(h.deps.Actor, input.Name)
+		project, err = h.deps.Projects.CreateAs(h.actor(r), input.Name)
 	case projects.KindLinked:
-		project, err = h.deps.Projects.LinkAs(h.deps.Actor, input.Path)
+		project, err = h.deps.Projects.LinkAs(h.actor(r), input.Path)
 	default:
 		h.invalid(w, errors.New("kind must be managed or linked"))
 		return
@@ -328,7 +338,7 @@ func (h *handlers) getProject(w http.ResponseWriter, r *http.Request) {
 // startProject brings a project's services up and then its applications, the
 // same call the window's Start button makes.
 func (h *handlers) startProject(w http.ResponseWriter, r *http.Request) {
-	report, err := h.deps.Applications.StartProjectAs(h.deps.Actor, r.PathValue("id"))
+	report, err := h.deps.Applications.StartProjectAs(h.actor(r), r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -337,7 +347,7 @@ func (h *handlers) startProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) stopProject(w http.ResponseWriter, r *http.Request) {
-	report, err := h.deps.Applications.StopProjectAs(h.deps.Actor, r.PathValue("id"))
+	report, err := h.deps.Applications.StopProjectAs(h.actor(r), r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -346,7 +356,7 @@ func (h *handlers) stopProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) restartProject(w http.ResponseWriter, r *http.Request) {
-	report, err := h.deps.Applications.RestartProjectAs(h.deps.Actor, r.PathValue("id"))
+	report, err := h.deps.Applications.RestartProjectAs(h.actor(r), r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -409,7 +419,7 @@ func (h *handlers) createApplication(w http.ResponseWriter, r *http.Request) {
 		h.invalid(w, err)
 		return
 	}
-	application, err := h.deps.Applications.CreateAs(h.deps.Actor, r.PathValue("id"), applications.CreateInput{
+	application, err := h.deps.Applications.CreateAs(h.actor(r), r.PathValue("id"), applications.CreateInput{
 		Name:         input.Name,
 		Directory:    input.Directory,
 		Language:     input.Language,
@@ -445,7 +455,7 @@ func (h *handlers) createDomain(w http.ResponseWriter, r *http.Request) {
 		h.invalid(w, err)
 		return
 	}
-	domain, err := h.deps.Domains.AssignAs(h.deps.Actor, r.PathValue("id"), input.ApplicationID, input.Hostname)
+	domain, err := h.deps.Domains.AssignAs(h.actor(r), r.PathValue("id"), input.ApplicationID, input.Hostname)
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -456,7 +466,7 @@ func (h *handlers) createDomain(w http.ResponseWriter, r *http.Request) {
 // deleteDomain releases a hostname. The name is the key: a client that created
 // one does not have to find its id first.
 func (h *handlers) deleteDomain(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Domains.RemoveHostnameAs(h.deps.Actor, r.PathValue("hostname")); err != nil {
+	if err := h.deps.Domains.RemoveHostnameAs(h.actor(r), r.PathValue("hostname")); err != nil {
 		h.failed(w, err)
 		return
 	}
@@ -480,7 +490,7 @@ func (h *handlers) startScaffold(w http.ResponseWriter, r *http.Request) {
 		h.invalid(w, err)
 		return
 	}
-	job, err := h.deps.Scaffolds.StartAs(h.deps.Actor, r.PathValue("id"), input.Recipe, input.Directory, input.Options, input.Tools)
+	job, err := h.deps.Scaffolds.StartAs(h.actor(r), r.PathValue("id"), input.Recipe, input.Directory, input.Options, input.Tools)
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -495,7 +505,7 @@ func (h *handlers) startScaffoldProject(w http.ResponseWriter, r *http.Request) 
 		h.invalid(w, err)
 		return
 	}
-	job, err := h.deps.Scaffolds.StartProjectAs(h.deps.Actor, input.Name, input.Recipe, input.Options, input.Tools)
+	job, err := h.deps.Scaffolds.StartProjectAs(h.actor(r), input.Name, input.Recipe, input.Options, input.Tools)
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -526,7 +536,7 @@ func (h *handlers) listServices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) startApplication(w http.ResponseWriter, r *http.Request) {
-	application, err := h.deps.Applications.StartAs(h.deps.Actor, r.PathValue("id"))
+	application, err := h.deps.Applications.StartAs(h.actor(r), r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -535,7 +545,7 @@ func (h *handlers) startApplication(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) stopApplication(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Applications.StopAs(h.deps.Actor, r.PathValue("id")); err != nil {
+	if err := h.deps.Applications.StopAs(h.actor(r), r.PathValue("id")); err != nil {
 		h.failed(w, err)
 		return
 	}
@@ -543,7 +553,7 @@ func (h *handlers) stopApplication(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) restartApplication(w http.ResponseWriter, r *http.Request) {
-	application, err := h.deps.Applications.RestartAs(h.deps.Actor, r.PathValue("id"))
+	application, err := h.deps.Applications.RestartAs(h.actor(r), r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -552,7 +562,7 @@ func (h *handlers) restartApplication(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) startService(w http.ResponseWriter, r *http.Request) {
-	instance, err := h.deps.Services.StartAs(h.deps.Actor, r.PathValue("id"))
+	instance, err := h.deps.Services.StartAs(h.actor(r), r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -561,7 +571,7 @@ func (h *handlers) startService(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) stopService(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Services.StopAs(h.deps.Actor, r.PathValue("id")); err != nil {
+	if err := h.deps.Services.StopAs(h.actor(r), r.PathValue("id")); err != nil {
 		h.failed(w, err)
 		return
 	}
@@ -569,7 +579,7 @@ func (h *handlers) stopService(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) restartService(w http.ResponseWriter, r *http.Request) {
-	instance, err := h.deps.Services.RestartAs(h.deps.Actor, r.PathValue("id"))
+	instance, err := h.deps.Services.RestartAs(h.actor(r), r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return

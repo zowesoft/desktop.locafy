@@ -11,11 +11,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"syscall"
 	"time"
 
 	"locafy.dev/desktop/internal/api"
+	"locafy.dev/desktop/internal/mcp"
 )
 
 // Exit codes are part of the contract a script reads. They never change meaning
@@ -94,12 +96,41 @@ func Run(args []string, out io.Writer, errOut io.Writer) int {
 		return ExitOK
 	}
 
+	// The MCP server owns stdout for the whole session, so it is started before
+	// the discovery file is read and before any human rendering happens.
+	if len(args) > 0 && args[0] == "mcp" {
+		return runMCP(args[1:], out, errOut)
+	}
+
 	client, err := Dial()
 	if err != nil {
 		fmt.Fprintf(errOut, "locafy: %v\n", err)
 		return ExitNotRunning
 	}
 	return RunWithClient(client, args, out, errOut)
+}
+
+// runMCP starts the stdio server. Its messages go to out unchanged; every
+// problem is reported on the error stream, because a log line on stdout would
+// corrupt the protocol.
+func runMCP(args []string, out io.Writer, errOut io.Writer) int {
+	allowWrites := false
+	for _, arg := range args {
+		switch arg {
+		case "--allow-writes":
+			allowWrites = true
+		case "--json":
+			// The stream is JSON already; accepted so a wrapper can pass it.
+		default:
+			fmt.Fprintf(errOut, "locafy: mcp does not take %q\n", arg)
+			return ExitUsage
+		}
+	}
+	if err := mcp.Serve(allowWrites, os.Stdin, out); err != nil {
+		fmt.Fprintf(errOut, "locafy mcp: %v\n", err)
+		return ExitFailure
+	}
+	return ExitOK
 }
 
 // RunWithClient executes one command line against a known engine. It is the
@@ -661,6 +692,7 @@ Usage:
   locafy scaffold <recipe> --name <name>
                                     scaffold a new managed project
   locafy scaffold status <jobId>    one scaffold run and its output
+  locafy mcp [--allow-writes]       MCP server on stdio, read-only by default
   locafy logs <projectId> [--app <id>] [--lines <n>]
                                     recent output of a project
   locafy version                    the API version this client speaks

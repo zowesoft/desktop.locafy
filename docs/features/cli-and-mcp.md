@@ -1,6 +1,8 @@
 # CLI, MCP and the in-app assistant — plan
 
-Status: proposed, not started. Tracked as DESK-CLI-001, DESK-MCP-001 and
+Status: phase C delivered (2026-12-09): the API and the CLI verbs are complete,
+and `locafy mcp` is a stdio MCP server with read tools and write tools behind
+`--allow-writes`. Phase D is not started. Tracked as DESK-CLI-001, DESK-MCP-001 and
 DESK-AGENT-001 in [`../FEATURES.md`](../FEATURES.md); the architectural decision
 is [ADR-0022](../decisions/ADR-0022-engine-api-cli-and-mcp.md). This document is
 the specification those features move to `READY` against; it is not an
