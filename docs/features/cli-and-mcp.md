@@ -104,24 +104,106 @@ running, `5` unexpected failure.
 
 ## MCP surface
 
-Tools (read-only unless marked):
+Nine read tools, always listed:
 
 | Tool | Arguments | Notes |
 |---|---|---|
-| `locafy_status` | — | engine, proxy, counts |
+| `locafy_status` | — | engine, proxy, route count |
 | `locafy_list_projects` | — | id, name, derived state |
-| `locafy_get_project` | `project` | components and their status |
-| `locafy_create_project` | `name`, `path`, `kind?` | write |
-| `locafy_import_project` | `path` | write |
-| `locafy_list_applications` | `project` | detection included |
-| `locafy_add_application` | `project`, `name`, `directory`, `command` | write |
-| `locafy_start_project` / `locafy_stop_project` | `project`, `confirm?` for stop | stop is destructive-adjacent |
-| `locafy_assign_domain` | `project`, `application`, `hostname` | write, validated |
-| `locafy_read_logs` | `project`, `application?`, `lines?` | read |
+| `locafy_get_project` | `project` | one project by id or unique name |
+| `locafy_list_applications` | `project` | directory, framework, port, state |
+| `locafy_list_services` | `project` | engine, port, state |
+| `locafy_list_domains` | `project` | hostname, application, port |
+| `locafy_read_logs` | `project`, `application?`, `lines?` | 200 lines unless asked otherwise |
+| `locafy_list_recipes` | — | scaffold recipes and their options |
+| `locafy_scaffold_status` | `job` | one scaffold run and its output |
+
+Ten write tools, listed only with `--allow-writes`:
+
+| Tool | Arguments |
+|---|---|
+| `locafy_create_project` | `name`, `path?`, `kind?` |
+| `locafy_import_project` | `path` |
+| `locafy_add_application` | `project`, `name`, `directory`, `startCommand?`, `stopCommand?` |
+| `locafy_start_project` | `project` |
+| `locafy_stop_project` | `project` |
+| `locafy_restart_project` | `project` |
+| `locafy_start_application` | `application` |
+| `locafy_stop_application` | `application` |
+| `locafy_assign_domain` | `project`, `application`, `hostname` |
+| `locafy_scaffold` | `recipe`, `project?`, `directory?`, `name?`, `options?` |
+
+`project` takes an id or a unique name. There is no shell tool and no removal
+tool.
 
 Safety: writes allowed only when the server runs with `--allow-writes`; removal
 tools are not exposed at all in the first version; every call is logged with
-actor `mcp`. Resources: `locafy://projects`, `locafy://project/{id}`.
+actor `mcp`. Resources: `locafy://status` and `locafy://projects`.
+
+## Client configuration
+
+The server is a stdio process, so a client only needs the path to
+`locafy-cli.exe` and the arguments `mcp` (read-only) or `mcp --allow-writes`.
+There is no token, port or environment variable to set: the server reads the
+discovery file the running engine publishes, and reports one clear error per
+call while the engine is closed. Locafy must be running for any tool to answer.
+
+### Read-only
+
+This variant lists only the nine read tools. Use it whenever the client does not
+need to change anything.
+
+```json
+{
+  "mcpServers": {
+    "locafy": {
+      "command": "C:\\Projects\\Locafy\\desktop.locafy\\bin\\locafy-cli.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### With writes
+
+This variant adds the ten write tools. Every change it makes is recorded in the
+activity feed with actor `mcp`.
+
+```json
+{
+  "mcpServers": {
+    "locafy": {
+      "command": "C:\\Projects\\Locafy\\desktop.locafy\\bin\\locafy-cli.exe",
+      "args": ["mcp", "--allow-writes"]
+    }
+  }
+}
+```
+
+Where the snippet goes:
+
+- **Claude Desktop (Windows):** `%APPDATA%\Claude\claude_desktop_config.json`,
+  then restart the app.
+- **Claude Code:** add the same block to `.mcp.json` at the root of the project
+  you work in, or run one of these once:
+
+  ```powershell
+  claude mcp add locafy -- "C:\Projects\Locafy\desktop.locafy\bin\locafy-cli.exe" mcp
+  claude mcp add locafy -- "C:\Projects\Locafy\desktop.locafy\bin\locafy-cli.exe" mcp --allow-writes
+  ```
+
+- **Other clients (Cursor, VS Code, and clients that read an `mcpServers`
+  object):** use the same block; only the file name differs.
+
+Notes:
+
+- Write the path with double backslashes inside JSON, as above, or use forward
+  slashes (`C:/Projects/Locafy/desktop.locafy/bin/locafy-cli.exe`).
+- `locafy-cli` must be on the `Path` (`task path:add`) or the `command` must be
+  the full path, as in these snippets.
+- Rebuilding the CLI does not change the configuration: the path stays the same.
+- An MCP session ends when the client closes the process; a running scaffold
+  continues in the engine and is read with `locafy_scaffold_status`.
 
 ## In-app assistant (later)
 
