@@ -19,12 +19,29 @@ case "${1:-}" in
     *) echo "usage: $0 [--remove]" >&2; exit 2 ;;
 esac
 
-# The file the user's shell reads when it starts. zsh reads .zshrc for an
-# interactive shell; bash reads .bashrc on Linux and .bash_profile for a login
-# shell on macOS, so .profile is the safe fallback both read.
+# The file the user's shell reads when it starts.
+#
+# zsh reads .zshrc for an interactive shell, on macOS and Linux alike.
+#
+# bash differs by platform: on macOS Terminal starts bash as a login shell,
+# which reads .bash_profile, then .bash_login, then .profile, and never .bashrc.
+# Linux starts an interactive shell that reads .bashrc. Writing .bashrc on macOS
+# would change nothing, so the login files come first there and an existing one
+# is used before a new one is created.
+platform=${LOCAFY_PLATFORM:-$(uname -s)}
 shell_name=$(basename "${SHELL:-/bin/sh}")
 if [ "$shell_name" = "zsh" ]; then
     rc="$HOME/.zshrc"
+elif [ "$shell_name" = "bash" ] && [ "$platform" = "Darwin" ]; then
+    if [ -f "$HOME/.bash_profile" ]; then
+        rc="$HOME/.bash_profile"
+    elif [ -f "$HOME/.bash_login" ]; then
+        rc="$HOME/.bash_login"
+    elif [ -f "$HOME/.profile" ]; then
+        rc="$HOME/.profile"
+    else
+        rc="$HOME/.bash_profile"
+    fi
 elif [ "$shell_name" = "bash" ] && [ -f "$HOME/.bashrc" ]; then
     rc="$HOME/.bashrc"
 else

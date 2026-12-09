@@ -17,7 +17,10 @@ terminal afterwards, then `locafy-cli status` works in any folder. The same
 folder holds `locafy.exe`, so the desktop binary is reachable by name too.
 
 **macOS and Linux**, which adds one marked block to the start-up file of your
-shell (`.zshrc` for zsh; `.bashrc` or `.profile` for bash):
+shell: `.zshrc` for zsh on both platforms; on macOS bash (Terminal starts it as
+a login shell) `.bash_profile`, or an existing `.bash_login` or `.profile`, and
+never `.bashrc`, which that shell does not read; on Linux bash `.bashrc`, or
+`.profile` when there is no `.bashrc`:
 
 ```sh
 task path:add
@@ -37,7 +40,15 @@ task path:remove
 On Windows the entry is removed from the user `Path`; on macOS and Linux the
 marked block is taken out. Every other line in the file and every other `Path`
 entry is left as it was. The scripts behind the tasks are
-`scripts/locafy-path.ps1` and `scripts/locafy-path.sh`. — desktop.locafy
+`scripts/locafy-path.ps1` and `scripts/locafy-path.sh`.
+
+The file each shell gets is checked by a test that writes only inside a
+temporary home folder, including the macOS bash login case on a Linux machine
+or in CI:
+
+```sh
+sh scripts/locafy-path_test.sh
+``` — desktop.locafy
 
 Verified toolchain and workflow for this repository. The toolchain decision and evidence are recorded in [`decisions/ADR-0002-verified-toolchain.md`](decisions/ADR-0002-verified-toolchain.md).
 
