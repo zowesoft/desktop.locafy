@@ -1,4 +1,27 @@
-# Development — desktop.locafy
+# Development
+
+## Running the CLI from any folder
+
+`task build:cli` writes `bin/locafy-cli.exe`. To make it reachable by name in a
+new terminal, run this once from the repository root (Windows, no administrator
+rights):
+
+```powershell
+task path:add
+```
+
+It adds `bin` to the current user's `Path` and changes nothing else. Open a new
+terminal afterwards, then `locafy-cli status` works in any folder. The same
+folder holds `locafy.exe`, so the desktop binary is reachable by name too.
+
+To undo it, run:
+
+```powershell
+task path:remove
+```
+
+The entry is removed and every other `Path` entry is left as it was. The script
+behind both tasks is `scripts/locafy-path.ps1`. — desktop.locafy
 
 Verified toolchain and workflow for this repository. The toolchain decision and evidence are recorded in [`decisions/ADR-0002-verified-toolchain.md`](decisions/ADR-0002-verified-toolchain.md).
 

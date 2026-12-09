@@ -31,6 +31,19 @@ tasks:
     cmds:
       - go build -o '{{.BIN_DIR}}/locafy-cli{{if eq .GOOS "windows"}}.exe{{end}}' ./cmd/locafy-cli
 
+  # One-time setup: makes locafy-cli runnable from any folder by adding this
+  # repository's bin directory to the current user's Path. `task path:remove`
+  # undoes it. It changes nothing else.
+  path:add:
+    summary: Puts locafy-cli on the current user's Path
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/locafy-path.ps1
+
+  path:remove:
+    summary: Takes locafy-cli off the current user's Path again
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/locafy-path.ps1 -Remove
+
   package:
     summary: Packages a production build of the application
     cmds:
