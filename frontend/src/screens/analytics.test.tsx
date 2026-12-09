@@ -117,6 +117,7 @@ const event = (overrides: Partial<Event> = {}) => ({
   scope: "project",
   action: "Project started",
   detail: "started web",
+  actor: "cli",
   at: new Date().toISOString().replace("T", " ").replace(/\..*$/, ""),
   ...overrides,
 });
@@ -191,6 +192,8 @@ describe("AnalyticsScreen", () => {
     expect(screen.getByRole("table")).toHaveTextContent("Etugora");
 
     expect(await screen.findByText("Activity timeline — today")).toBeInTheDocument();
+    // The entry's actor is shown, so a CLI run does not read as the window's.
+    expect(await screen.findByText("CLI")).toBeInTheDocument();
     expect((await screen.findAllByText("Project started")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/— started web/)).toBeInTheDocument();
 

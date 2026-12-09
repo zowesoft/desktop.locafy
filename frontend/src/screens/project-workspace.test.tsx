@@ -293,7 +293,7 @@ describe("ProjectWorkspace", () => {
         ScopeID: "p1",
         Action: "Application added",
         Detail: "api",
-        Actor: Actor.ActorUser,
+        Actor: Actor.ActorCLI,
         CreatedAt: "2026-11-14T09:00:00Z",
       },
     ]);
@@ -302,6 +302,8 @@ describe("ProjectWorkspace", () => {
 
     expect(await screen.findByText("Application added")).toBeInTheDocument();
     expect(screen.getByText(/— api/)).toBeInTheDocument();
+    // The actor is named, so a script's change does not read as the window's.
+    expect(screen.getByText("CLI")).toBeInTheDocument();
   });
 
   it("describes a linked project as one Locafy never writes into", async () => {

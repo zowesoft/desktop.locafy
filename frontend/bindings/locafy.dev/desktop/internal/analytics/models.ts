@@ -26,6 +26,11 @@ export interface Event {
     "scopeId": string;
     "action": string;
     "detail": string;
+
+    /**
+     * Actor names who asked for the action (user, cli, mcp, assistant).
+     */
+    "actor": string;
     "at": string;
 }
 

@@ -42,10 +42,13 @@ type Notification struct {
 	ID string
 	// ScopeID identifies the resource the entry belongs to (a project, for
 	// project-scoped actions) so the top bar can open it.
-	ScopeID   string
-	Scope     string
-	Action    string
-	Detail    string
+	ScopeID string
+	Scope   string
+	Action  string
+	Detail  string
+	// Actor names who asked for the action (user, cli, mcp, assistant), so a
+	// script's change does not read as one made in the window.
+	Actor     string
 	CreatedAt string
 	// Severity is "warning" for conditions the user has to act on and "info"
 	// for everything recorded in the activity history.
@@ -341,6 +344,7 @@ func (s *Service) Notifications(limit int) ([]Notification, error) {
 			Scope:       string(entry.Scope),
 			Action:      entry.Action,
 			Detail:      entry.Detail,
+			Actor:       string(entry.Actor),
 			CreatedAt:   entry.CreatedAt.UTC().Format(time.RFC3339),
 			Severity:    severityInfo,
 			Dismissible: true,

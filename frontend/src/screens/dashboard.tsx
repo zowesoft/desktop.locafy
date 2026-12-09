@@ -18,6 +18,7 @@ import { Link } from "react-router-dom";
 
 import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
 import * as StatusService from "../../bindings/locafy.dev/desktop/internal/status/service";
+import { ActivityActor } from "@/components/activity-actor";
 import { PlannedTag } from "@/components/app-shell";
 import { LifecycleBadge } from "@/components/lifecycle-badge";
 import { notificationsKey } from "@/components/top-bar-status";
@@ -459,8 +460,9 @@ export function Dashboard() {
                             <span className="text-muted-foreground"> — {entry.Detail}</span>
                           )}
                         </p>
-                        <p className="text-[0.7rem] text-muted-foreground">
+                        <p className="flex items-center gap-1.5 text-[0.7rem] text-muted-foreground">
                           {ago(entry.CreatedAt)}
+                          <ActivityActor actor={entry.Actor} />
                         </p>
                       </div>
                     </li>

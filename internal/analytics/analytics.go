@@ -53,7 +53,9 @@ type Event struct {
 	ScopeID string `json:"scopeId"`
 	Action  string `json:"action"`
 	Detail  string `json:"detail"`
-	At      string `json:"at"`
+	// Actor names who asked for the action (user, cli, mcp, assistant).
+	Actor string `json:"actor"`
+	At    string `json:"at"`
 }
 
 // RecentEvents returns the newest recorded actions, machine scope included, so a
@@ -62,7 +64,7 @@ func RecentEvents(database *sql.DB, limit int) ([]Event, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := database.Query(`SELECT id, scope_type, coalesce(scope_id, ''), action, coalesce(detail, ''), created_at
+	rows, err := database.Query(`SELECT id, scope_type, coalesce(scope_id, ''), action, coalesce(detail, ''), actor, created_at
 		FROM activity_logs
 		ORDER BY created_at DESC, rowid DESC
 		LIMIT ?`, limit)
@@ -74,7 +76,7 @@ func RecentEvents(database *sql.DB, limit int) ([]Event, error) {
 	events := make([]Event, 0, limit)
 	for rows.Next() {
 		var event Event
-		if err := rows.Scan(&event.ID, &event.Scope, &event.ScopeID, &event.Action, &event.Detail, &event.At); err != nil {
+		if err := rows.Scan(&event.ID, &event.Scope, &event.ScopeID, &event.Action, &event.Detail, &event.Actor, &event.At); err != nil {
 			return nil, fmt.Errorf("scan recent activity: %w", err)
 		}
 		events = append(events, event)

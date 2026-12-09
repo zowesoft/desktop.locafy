@@ -5,6 +5,7 @@ import { Clock, Cpu, HardDrive, Info, MemoryStick, TrendingUp } from "lucide-rea
 import * as AnalyticsService from "../../bindings/locafy.dev/desktop/internal/analytics/service";
 import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
 import type { Change, Point } from "../../bindings/locafy.dev/desktop/internal/history/models";
+import { ActivityActor } from "@/components/activity-actor";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useProjectLifecycles } from "@/lib/lifecycle-query";
@@ -524,6 +525,7 @@ export function AnalyticsScreen() {
                     {entry.action}
                     {entry.detail && <span className="text-muted-foreground"> — {entry.detail}</span>}
                   </span>
+                  <ActivityActor actor={entry.actor} />
                   {entry.scope !== "machine" && (
                     <Badge variant="outline" className="shrink-0 text-xs font-normal capitalize">
                       {entry.scope}

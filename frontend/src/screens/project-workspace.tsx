@@ -34,6 +34,7 @@ import { lifecycleKey, lifecyclesKey, useProjectLifecycle, useProjectUsage } fro
 import { notificationsKey } from "@/components/top-bar-status";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ActivityActor } from "@/components/activity-actor";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useProjects } from "@/lib/projects-query";
 import { useMachineStatus } from "@/lib/usage-query";
@@ -659,8 +660,9 @@ export function ProjectOverview() {
                             <span className="text-muted-foreground"> — {entry.Detail}</span>
                           )}
                         </p>
-                        <p className="text-[0.7rem] text-muted-foreground">
+                        <p className="flex items-center gap-1.5 text-[0.7rem] text-muted-foreground">
                           {ago(String(entry.CreatedAt))}
+                          <ActivityActor actor={String(entry.Actor)} />
                         </p>
                       </div>
                     </li>

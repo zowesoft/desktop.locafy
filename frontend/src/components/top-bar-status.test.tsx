@@ -50,6 +50,7 @@ const notification = (
   ScopeID: "",
   Action: action,
   Detail: "",
+  Actor: "user",
   CreatedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
   Severity: severity,
   Dismissible: severity === "info",
@@ -173,6 +174,22 @@ describe("EngineStatus", () => {
 });
 
 describe("Notifications", () => {
+  it("names who asked for each entry", async () => {
+    const user = userEvent.setup();
+    vi.mocked(StatusService.Notifications).mockResolvedValue([
+      { ...notification("n1", "Project started", 5), Actor: "cli" },
+      { ...notification("n2", "Engine started", 10), Actor: "user" },
+    ]);
+
+    renderWithQuery(<Notifications />);
+
+    await user.click(await screen.findByRole("button", { name: "Notifications" }));
+
+    expect(await screen.findByText("Project started")).toBeInTheDocument();
+    expect(screen.getByText("CLI")).toBeInTheDocument();
+    expect(screen.getByText("Window")).toBeInTheDocument();
+  });
+
   it("says so when nothing has been recorded", async () => {
     const user = userEvent.setup();
     vi.mocked(StatusService.Notifications).mockResolvedValue([]);

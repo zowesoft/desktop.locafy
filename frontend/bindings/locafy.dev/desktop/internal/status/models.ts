@@ -40,6 +40,12 @@ export interface Notification {
     "Scope": string;
     "Action": string;
     "Detail": string;
+
+    /**
+     * Actor names who asked for the action (user, cli, mcp, assistant), so a
+     * script's change does not read as one made in the window.
+     */
+    "Actor": string;
     "CreatedAt": string;
 
     /**

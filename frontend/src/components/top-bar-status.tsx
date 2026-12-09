@@ -11,6 +11,7 @@ import {
   XIcon,
 } from "lucide-react";
 import * as StatusService from "../../bindings/locafy.dev/desktop/internal/status/service";
+import { ActivityActor } from "@/components/activity-actor";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Popover,
@@ -478,6 +479,7 @@ export function Notifications() {
                           Warning
                         </span>
                       )}
+                      <ActivityActor actor={entry.Actor} />
                     </p>
                     <p className="truncate text-[0.7rem] text-muted-foreground">
                       {entry.Scope}
