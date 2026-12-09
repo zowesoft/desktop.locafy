@@ -180,6 +180,30 @@ func ReleaseProject(database Execer, projectID string) (int, error) {
 	return int(affected), nil
 }
 
+// RemoveHostname releases the live domain that holds this hostname, so a client
+// that knows only the name needs no id. The name is normalised first, and the
+// application is untouched.
+func RemoveHostname(database *sql.DB, rawHostname string) error {
+	hostname, err := NormalizeHostname(rawHostname)
+	if err != nil {
+		return err
+	}
+	result, err := database.Exec(`UPDATE domains
+		SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+		WHERE hostname = ? AND deleted_at IS NULL`, hostname)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrDomainNotFound
+	}
+	return nil
+}
+
 // Remove releases a hostname. The name becomes available to any project, and the
 // application is untouched.
 func Remove(database *sql.DB, id string) error {

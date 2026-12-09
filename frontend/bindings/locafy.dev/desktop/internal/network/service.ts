@@ -14,6 +14,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as activity$0 from "../activity/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
@@ -22,6 +26,14 @@ import * as $models from "./models.js";
  */
 export function Assign(projectID: string, applicationID: string, hostname: string): $CancellablePromise<$models.Domain> {
     return $Call.ByID(2412664464, projectID, applicationID, hostname);
+}
+
+/**
+ * AssignAs is Assign with the actor that asked for it recorded on the activity
+ * entry, so a domain added by a script is not attributed to the window.
+ */
+export function AssignAs(actor: activity$0.Actor, projectID: string, applicationID: string, hostname: string): $CancellablePromise<$models.Domain> {
+    return $Call.ByID(1906565456, actor, projectID, applicationID, hostname);
 }
 
 /**
@@ -51,6 +63,22 @@ export function ReloadRoutes(): $CancellablePromise<$models.ProxyStatus> {
  */
 export function Remove(id: string): $CancellablePromise<void> {
     return $Call.ByID(2785788265, id);
+}
+
+/**
+ * RemoveHostname releases the hostname a client names, then rebuilds the
+ * routing table.
+ */
+export function RemoveHostname(hostname: string): $CancellablePromise<void> {
+    return $Call.ByID(1829517128, hostname);
+}
+
+/**
+ * RemoveHostnameAs is RemoveHostname with the actor that asked for it recorded
+ * on the activity entry.
+ */
+export function RemoveHostnameAs(actor: activity$0.Actor, hostname: string): $CancellablePromise<void> {
+    return $Call.ByID(2102338440, actor, hostname);
 }
 
 /**

@@ -279,6 +279,20 @@ func route(args []string) (request, error) {
 			return fail("services needs a project id")
 		}
 		return request{http.MethodGet, "/v1/projects/" + args[1] + "/services", nil}, nil
+	case "domains":
+		if len(args) != 2 {
+			return fail("domains needs a project id")
+		}
+		return request{http.MethodGet, "/v1/projects/" + args[1] + "/domains", nil}, nil
+	case "domain":
+		switch {
+		case len(args) == 5 && args[1] == "add":
+			body := map[string]any{"applicationId": args[3], "hostname": args[4]}
+			return request{http.MethodPost, "/v1/projects/" + args[2] + "/domains", body}, nil
+		case len(args) == 3 && args[1] == "rm":
+			return request{http.MethodDelete, "/v1/domains/" + url.PathEscape(args[2]), nil}, nil
+		}
+		return fail("domain needs add, a project id, an application id and a hostname, or rm and a hostname")
 	case "app":
 		if len(args) >= 2 && args[1] == "add" {
 			positional, values, err := options(args[2:], "name", "dir", "command", "language")
@@ -395,6 +409,28 @@ func printHuman(args []string, body []byte, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "%s  %s  %s\n%s\n", project.ID, project.Name, project.Status, project.RootPath)
 		return nil
+	case "domains":
+		var list []struct {
+			ID              string `json:"id"`
+			Hostname        string `json:"hostname"`
+			ApplicationName string `json:"applicationName"`
+			Port            *int   `json:"port"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Fprintln(out, "no domains")
+			return nil
+		}
+		for _, domain := range list {
+			port := ""
+			if domain.Port != nil {
+				port = fmt.Sprintf(":%d", *domain.Port)
+			}
+			fmt.Fprintf(out, "%-40s  %-24s  %s%s\n", domain.Hostname, domain.ApplicationName, domain.ID, port)
+		}
+		return nil
 	case "logs":
 		var view struct {
 			Entries []struct {
@@ -469,6 +505,9 @@ Usage:
   locafy app start|stop|restart <id>
   locafy services <projectId>       services in a project
   locafy service start|stop|restart <id>
+  locafy domains <projectId>        local hostnames of a project
+  locafy domain add <projectId> <applicationId> <hostname>
+  locafy domain rm <hostname>       release a hostname
   locafy logs <projectId> [--app <id>] [--lines <n>]
                                     recent output of a project
   locafy version                    the API version this client speaks

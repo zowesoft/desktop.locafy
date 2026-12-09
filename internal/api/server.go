@@ -25,6 +25,7 @@ import (
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/logs"
+	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/projects"
 	"locafy.dev/desktop/internal/services"
 )
@@ -110,6 +111,14 @@ type Services interface {
 	RestartAs(actor activity.Actor, id string) (services.Instance, error)
 }
 
+// Domains lists and changes a project's local hostnames. The network service
+// implements it.
+type Domains interface {
+	List(projectID string) ([]network.Domain, error)
+	AssignAs(actor activity.Actor, projectID string, applicationID string, hostname string) (network.Domain, error)
+	RemoveHostnameAs(actor activity.Actor, hostname string) error
+}
+
 // Logs reads the captured output of the processes Locafy starts. The logs
 // service implements it.
 type Logs interface {
@@ -122,6 +131,7 @@ type Dependencies struct {
 	Projects     Projects
 	Applications Applications
 	Services     Services
+	Domains      Domains
 	Logs         Logs
 	// Actor is who asked for every mutation this listener serves. The API is
 	// the CLI's surface, so it defaults to ActorCLI.
@@ -140,7 +150,7 @@ type Server struct {
 // Start binds a loopback listener on an ephemeral port, writes the discovery
 // file and serves until Close.
 func Start(deps Dependencies) (*Server, error) {
-	if deps.Database == nil || deps.Projects == nil || deps.Applications == nil || deps.Services == nil || deps.Logs == nil {
+	if deps.Database == nil || deps.Projects == nil || deps.Applications == nil || deps.Services == nil || deps.Domains == nil || deps.Logs == nil {
 		return nil, errors.New("the api needs its database and the services it calls")
 	}
 	if !deps.Actor.Known() {
@@ -225,6 +235,9 @@ func Handler(deps Dependencies, token string) http.Handler {
 	mux.HandleFunc("GET /v1/projects/{id}/applications", h.listApplications)
 	mux.HandleFunc("POST /v1/projects/{id}/applications", h.createApplication)
 	mux.HandleFunc("GET /v1/projects/{id}/services", h.listServices)
+	mux.HandleFunc("GET /v1/projects/{id}/domains", h.listDomains)
+	mux.HandleFunc("POST /v1/projects/{id}/domains", h.createDomain)
+	mux.HandleFunc("DELETE /v1/domains/{hostname}", h.deleteDomain)
 	mux.HandleFunc("POST /v1/applications/{id}/start", h.startApplication)
 	mux.HandleFunc("POST /v1/applications/{id}/stop", h.stopApplication)
 	mux.HandleFunc("POST /v1/applications/{id}/restart", h.restartApplication)

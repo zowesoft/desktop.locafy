@@ -9,6 +9,7 @@ import (
 
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/logs"
+	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/projects"
 	"locafy.dev/desktop/internal/services"
 )
@@ -45,6 +46,30 @@ type applicationView struct {
 	Port         *int   `json:"port"`
 	Health       string `json:"health"`
 	HealthDetail string `json:"healthDetail"`
+}
+
+type domainView struct {
+	ID              string `json:"id"`
+	ProjectID       string `json:"projectId"`
+	ApplicationID   string `json:"applicationId"`
+	ApplicationName string `json:"applicationName"`
+	Directory       string `json:"directory"`
+	Hostname        string `json:"hostname"`
+	Port            *int   `json:"port"`
+	CreatedAt       string `json:"createdAt"`
+}
+
+func viewDomain(domain network.Domain) domainView {
+	return domainView{
+		ID:              domain.ID,
+		ProjectID:       domain.ProjectID,
+		ApplicationID:   domain.ApplicationID,
+		ApplicationName: domain.ApplicationName,
+		Directory:       domain.Directory,
+		Hostname:        domain.Hostname,
+		Port:            domain.Port,
+		CreatedAt:       domain.CreatedAt,
+	}
 }
 
 type serviceView struct {
@@ -116,6 +141,13 @@ type projectInput struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 	Kind string `json:"kind"`
+}
+
+// domainInput is the body of a domain add: the application to route to and the
+// hostname to answer on.
+type domainInput struct {
+	ApplicationID string `json:"applicationId"`
+	Hostname      string `json:"hostname"`
 }
 
 // applicationInput is the body of an application add: the same fields the
@@ -301,6 +333,45 @@ func (h *handlers) createApplication(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, viewApplication(application))
 }
 
+func (h *handlers) listDomains(w http.ResponseWriter, r *http.Request) {
+	list, err := h.deps.Domains.List(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	views := make([]domainView, 0, len(list))
+	for _, domain := range list {
+		views = append(views, viewDomain(domain))
+	}
+	writeJSON(w, http.StatusOK, views)
+}
+
+// createDomain routes a project's hostname to one of its applications, the
+// same call the Domains tab makes.
+func (h *handlers) createDomain(w http.ResponseWriter, r *http.Request) {
+	var input domainInput
+	if err := decodeBody(r, &input); err != nil {
+		h.invalid(w, err)
+		return
+	}
+	domain, err := h.deps.Domains.AssignAs(h.deps.Actor, r.PathValue("id"), input.ApplicationID, input.Hostname)
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, viewDomain(domain))
+}
+
+// deleteDomain releases a hostname. The name is the key: a client that created
+// one does not have to find its id first.
+func (h *handlers) deleteDomain(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Domains.RemoveHostnameAs(h.deps.Actor, r.PathValue("hostname")); err != nil {
+		h.failed(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *handlers) listServices(w http.ResponseWriter, r *http.Request) {
 	list, err := h.deps.Services.List(r.PathValue("id"))
 	if err != nil {
@@ -392,7 +463,7 @@ func (h *handlers) invalid(w http.ResponseWriter, err error) {
 // else is the engine's own failure.
 func (h *handlers) failed(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, projects.ErrNotFound), errors.Is(err, applications.ErrNotFound), errors.Is(err, services.ErrNotFound):
+	case errors.Is(err, projects.ErrNotFound), errors.Is(err, applications.ErrNotFound), errors.Is(err, services.ErrNotFound), errors.Is(err, network.ErrDomainNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case isRefusal(err):
 		writeError(w, http.StatusConflict, "refused", err.Error())
@@ -431,7 +502,11 @@ func isRefusal(err error) bool {
 		errors.Is(err, applications.ErrDirectoryMissing) ||
 		errors.Is(err, applications.ErrDirectoryNotDir) ||
 		errors.Is(err, applications.ErrDirectoryInUse) ||
-		errors.Is(err, applications.ErrApplicationBusy)
+		errors.Is(err, applications.ErrApplicationBusy) ||
+		errors.Is(err, network.ErrInvalidHostname) ||
+		errors.Is(err, network.ErrReservedHostname) ||
+		errors.Is(err, network.ErrHostnameClaimed) ||
+		errors.Is(err, network.ErrUnknownApplication)
 }
 
 type errorBody struct {

@@ -2,6 +2,7 @@ package network
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"locafy.dev/desktop/internal/activity"
 )
 
 // Service exposes local domains, the proxy's state and the certificate trust
@@ -48,12 +51,58 @@ func (s *Service) List(projectID string) ([]Domain, error) {
 // Assign gives an application a local hostname, refusing a name that is
 // invalid, reserved or already claimed. The routing table is rebuilt at once.
 func (s *Service) Assign(projectID string, applicationID string, hostname string) (Domain, error) {
+	return s.AssignAs(activity.ActorUser, projectID, applicationID, hostname)
+}
+
+// AssignAs is Assign with the actor that asked for it recorded on the activity
+// entry, so a domain added by a script is not attributed to the window.
+func (s *Service) AssignAs(actor activity.Actor, projectID string, applicationID string, hostname string) (Domain, error) {
 	domain, err := Assign(s.database, projectID, applicationID, hostname)
 	if err != nil {
 		return Domain{}, err
 	}
 	s.proxy.Reload()
+	_ = activity.LogAs(s.database, actor, activity.ScopeProject, projectID, "Domain added", domain.Hostname)
 	return domain, nil
+}
+
+// RemoveHostname releases the hostname a client names, then rebuilds the
+// routing table.
+func (s *Service) RemoveHostname(hostname string) error {
+	return s.RemoveHostnameAs(activity.ActorUser, hostname)
+}
+
+// RemoveHostnameAs is RemoveHostname with the actor that asked for it recorded
+// on the activity entry.
+func (s *Service) RemoveHostnameAs(actor activity.Actor, hostname string) error {
+	normalized, err := NormalizeHostname(hostname)
+	if err != nil {
+		return err
+	}
+	projectID, err := domainProject(s.database, normalized)
+	if err != nil {
+		return err
+	}
+	if err := RemoveHostname(s.database, normalized); err != nil {
+		return err
+	}
+	s.proxy.Reload()
+	_ = activity.LogAs(s.database, actor, activity.ScopeProject, projectID, "Domain removed", normalized)
+	return nil
+}
+
+// domainProject reads the project a live domain belongs to, so its removal has
+// a scope for the activity entry.
+func domainProject(database *sql.DB, hostname string) (string, error) {
+	var projectID string
+	err := database.QueryRow(`SELECT project_id FROM domains WHERE hostname = ? AND deleted_at IS NULL`, hostname).Scan(&projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrDomainNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return projectID, nil
 }
 
 // Remove releases a hostname and rebuilds the routing table.

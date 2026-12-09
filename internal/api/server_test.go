@@ -17,6 +17,7 @@ import (
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/logs"
+	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/projects"
 	"locafy.dev/desktop/internal/services"
 	"locafy.dev/desktop/internal/settings"
@@ -98,6 +99,31 @@ func (f *fakeServices) RestartAs(_ activity.Actor, id string) (services.Instance
 	return services.Instance{ID: id, Name: "db", Status: "running"}, nil
 }
 
+type fakeDomains struct {
+	list        []network.Domain
+	projected   string
+	application string
+	hostname    string
+	removed     string
+	err         error
+}
+
+func (f *fakeDomains) List(string) ([]network.Domain, error) { return f.list, nil }
+func (f *fakeDomains) AssignAs(_ activity.Actor, projectID string, applicationID string, hostname string) (network.Domain, error) {
+	f.projected = projectID
+	f.application = applicationID
+	f.hostname = hostname
+	if f.err != nil {
+		return network.Domain{}, f.err
+	}
+	return network.Domain{ID: "d1", ProjectID: projectID, ApplicationID: applicationID,
+		ApplicationName: "web", Directory: "web", Hostname: hostname}, nil
+}
+func (f *fakeDomains) RemoveHostnameAs(_ activity.Actor, hostname string) error {
+	f.removed = hostname
+	return f.err
+}
+
 type fakeLogs struct {
 	filter  logs.Filter
 	entries []logs.Entry
@@ -127,6 +153,7 @@ type fakes struct {
 	projects *fakeProjects
 	apps     *fakeApplications
 	services *fakeServices
+	domains  *fakeDomains
 	logs     *fakeLogs
 }
 
@@ -134,6 +161,7 @@ func testDeps(t *testing.T) (Dependencies, fakes) {
 	t.Helper()
 	made := fakes{
 		projects: &fakeProjects{list: []projects.Project{{ID: "p1", Name: "Demo", RootPath: "/tmp/demo", Kind: "managed", Status: "stopped"}}},
+		domains:  &fakeDomains{},
 		apps:     &fakeApplications{report: &applications.ProjectReport{ProjectID: "p1", Started: []string{"web"}}},
 		services: &fakeServices{},
 		logs: &fakeLogs{entries: []logs.Entry{
@@ -145,6 +173,7 @@ func testDeps(t *testing.T) (Dependencies, fakes) {
 		Projects:     made.projects,
 		Applications: made.apps,
 		Services:     made.services,
+		Domains:      made.domains,
 		Logs:         made.logs,
 		StartedAt:    time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC),
 	}
@@ -385,6 +414,69 @@ func TestARefusedCreateIsAConflict(t *testing.T) {
 	}
 }
 
+// The domain routes carry the application and the hostname, answer 201 with the
+// record, and release by hostname rather than by id.
+func TestDomainRoutesReachTheNetworkService(t *testing.T) {
+	deps, made := testDeps(t)
+	made.domains.list = []network.Domain{{ID: "d1", ProjectID: "p1", ApplicationID: "a1",
+		ApplicationName: "web", Hostname: "api.demo.test"}}
+	handler := Handler(deps, "token")
+
+	recorder := request(t, handler, http.MethodGet, "/v1/projects/p1/domains", "token")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("list: status = %d, want 200", recorder.Code)
+	}
+	var list []domainView
+	if err := json.Unmarshal(recorder.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode domains: %v", err)
+	}
+	if len(list) != 1 || list[0].Hostname != "api.demo.test" || list[0].ApplicationName != "web" {
+		t.Fatalf("domains = %+v, want the record's own shape", list)
+	}
+
+	recorder = requestBody(t, handler, http.MethodPost, "/v1/projects/p1/domains", "token",
+		`{"applicationId":"a1","hostname":"api.demo.test"}`)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("add: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if made.domains.projected != "p1" || made.domains.application != "a1" || made.domains.hostname != "api.demo.test" {
+		t.Fatalf("network service saw %q/%q/%q", made.domains.projected, made.domains.application, made.domains.hostname)
+	}
+	var created domainView
+	if err := json.Unmarshal(recorder.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode domain: %v", err)
+	}
+	if created.ID != "d1" || created.ProjectID != "p1" {
+		t.Fatalf("created = %+v, want the record's own id and project", created)
+	}
+
+	if recorder := request(t, handler, http.MethodDelete, "/v1/domains/api.demo.test", "token"); recorder.Code != http.StatusNoContent {
+		t.Fatalf("remove: status = %d, want 204", recorder.Code)
+	}
+	if made.domains.removed != "api.demo.test" {
+		t.Fatalf("removed = %q, want the hostname from the path", made.domains.removed)
+	}
+}
+
+// A hostname the engine refuses is a conflict, and releasing one that is gone
+// is a 404, the same mapping the other records use.
+func TestADomainRefusalAndAMissingDomain(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "token")
+
+	made.domains.err = network.ErrHostnameClaimed
+	if recorder := requestBody(t, handler, http.MethodPost, "/v1/projects/p1/domains", "token",
+		`{"applicationId":"a1","hostname":"api.demo.test"}`); recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 for a claimed hostname", recorder.Code)
+	}
+
+	made.domains.err = network.ErrDomainNotFound
+	recorder := request(t, handler, http.MethodDelete, "/v1/domains/gone.demo.test", "token")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 for a domain that is gone", recorder.Code)
+	}
+}
+
 // A mutation made through this listener is the CLI's, and the activity entry
 // must say so: that is what the actor column exists for.
 func TestAMutationThroughTheAPIIsRecordedAsTheCLI(t *testing.T) {
@@ -397,6 +489,7 @@ func TestAMutationThroughTheAPIIsRecordedAsTheCLI(t *testing.T) {
 		Projects:     projects.NewService(database),
 		Applications: &fakeApplications{},
 		Services:     &fakeServices{},
+		Domains:      &fakeDomains{},
 		Logs:         &fakeLogs{},
 		StartedAt:    time.Now(),
 	}

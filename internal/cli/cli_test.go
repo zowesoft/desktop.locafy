@@ -50,6 +50,9 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 		{[]string{"project", "create", "Demo"}, http.MethodPost, "/v1/projects"},
 		{[]string{"project", "import", "/tmp/site"}, http.MethodPost, "/v1/projects"},
 		{[]string{"app", "add", "p1", "--dir", "web"}, http.MethodPost, "/v1/projects/p1/applications"},
+		{[]string{"domains", "p1"}, http.MethodGet, "/v1/projects/p1/domains"},
+		{[]string{"domain", "add", "p1", "a1", "api.demo.test"}, http.MethodPost, "/v1/projects/p1/domains"},
+		{[]string{"domain", "rm", "api.demo.test"}, http.MethodDelete, "/v1/domains/api.demo.test"},
 	}
 	for _, testCase := range cases {
 		t.Run(strings.Join(testCase.args, " "), func(t *testing.T) {
@@ -59,7 +62,7 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				// Collection reads answer with an array; the others with an
 				// object, so the human renderer sees the shape it expects.
-				if r.Method == http.MethodGet && (r.URL.Path == "/v1/projects" || strings.HasSuffix(r.URL.Path, "/applications") || strings.HasSuffix(r.URL.Path, "/services")) {
+				if r.Method == http.MethodGet && (r.URL.Path == "/v1/projects" || strings.HasSuffix(r.URL.Path, "/applications") || strings.HasSuffix(r.URL.Path, "/services") || strings.HasSuffix(r.URL.Path, "/domains")) {
 					_, _ = w.Write([]byte(`[]`))
 					return
 				}
@@ -88,6 +91,8 @@ func TestWriteVerbsSendTheirJSONBodies(t *testing.T) {
 		{[]string{"project", "import", "/tmp/site"}, map[string]string{"path": "/tmp/site", "kind": "linked"}},
 		{[]string{"app", "add", "p1", "--name", "Web", "--dir", "web", "--command", "npm run dev"},
 			map[string]string{"name": "Web", "directory": "web", "startCommand": "npm run dev"}},
+		{[]string{"domain", "add", "p1", "a1", "api.demo.test"},
+			map[string]string{"applicationId": "a1", "hostname": "api.demo.test"}},
 	}
 	for _, testCase := range cases {
 		t.Run(strings.Join(testCase.args, " "), func(t *testing.T) {
@@ -112,6 +117,21 @@ func TestWriteVerbsSendTheirJSONBodies(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDomainsPrintOneLinePerHostname(t *testing.T) {
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":"d1","hostname":"api.demo.test","applicationName":"Web","port":3000}]`))
+	})
+	var out, errOut bytes.Buffer
+	if code := RunWithClient(client, []string{"domains", "p1"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	for _, want := range []string{"api.demo.test", "Web", ":3000"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output = %q, want %q", out.String(), want)
+		}
 	}
 }
 
@@ -147,6 +167,9 @@ func TestAnUnknownOptionIsAUsageError(t *testing.T) {
 		{"logs", "p1", "--app"},
 		{"app", "add", "p1"},
 		{"project", "import"},
+		{"domain", "add", "p1", "a1"},
+		{"domain", "rm"},
+		{"domain", "frobnicate", "p1"},
 	}
 	for _, args := range cases {
 		var out, errOut bytes.Buffer

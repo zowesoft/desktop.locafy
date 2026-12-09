@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/db"
 )
 
@@ -556,5 +557,58 @@ func TestProxyReportsAnApplicationThatIsNotAnswering(t *testing.T) {
 	response, body := get(t, address, "api.etugora.test")
 	if response.StatusCode != http.StatusBadGateway || !strings.Contains(body, "could not reach the application") {
 		t.Fatalf("response = %d %q, want a 502 naming the failure", response.StatusCode, body)
+	}
+}
+
+// A domain change made for a script must land in the activity feed as the
+// CLI's, and the same change from the window stays the window's.
+func TestDomainChangesRecordTheirActor(t *testing.T) {
+	database := openDatabase(t)
+	projectID, applicationID := projectWithApplication(t, database, "Demo")
+	service := &Service{
+		database: database,
+		proxy:    NewProxy(database, NewAuthority(t.TempDir()), func(string, any) {}),
+	}
+
+	if _, err := service.AssignAs(activity.ActorCLI, projectID, applicationID, "Api.Demo.Test"); err != nil {
+		t.Fatalf("assign as cli: %v", err)
+	}
+	if err := service.RemoveHostnameAs(activity.ActorCLI, "api.demo.test"); err != nil {
+		t.Fatalf("remove as cli: %v", err)
+	}
+	if _, err := service.Assign(projectID, applicationID, "web.demo.test"); err != nil {
+		t.Fatalf("assign as the window: %v", err)
+	}
+	if err := service.RemoveHostname("web.demo.test"); err != nil {
+		t.Fatalf("remove as the window: %v", err)
+	}
+
+	rows, err := database.Query(`SELECT actor, action, detail FROM activity_logs ORDER BY rowid`)
+	if err != nil {
+		t.Fatalf("read activity: %v", err)
+	}
+	defer rows.Close()
+
+	var seen []string
+	for rows.Next() {
+		var actor, action, detail string
+		if err := rows.Scan(&actor, &action, &detail); err != nil {
+			t.Fatalf("scan activity: %v", err)
+		}
+		seen = append(seen, actor+" "+action+" "+detail)
+	}
+	want := []string{
+		"cli Domain added api.demo.test",
+		"cli Domain removed api.demo.test",
+		"user Domain added web.demo.test",
+		"user Domain removed web.demo.test",
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("activity = %v, want %v", seen, want)
+	}
+	for index := range want {
+		if seen[index] != want[index] {
+			t.Fatalf("activity[%d] = %q, want %q", index, seen[index], want[index])
+		}
 	}
 }

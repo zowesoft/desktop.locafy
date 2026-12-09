@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Actor } from "../../bindings/locafy.dev/desktop/internal/activity/models";
+
 import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
 import type { Application } from "../../bindings/locafy.dev/desktop/internal/applications/models";
 import * as ProjectsService from "../../bindings/locafy.dev/desktop/internal/projects/service";
@@ -291,6 +293,7 @@ describe("ProjectWorkspace", () => {
         ScopeID: "p1",
         Action: "Application added",
         Detail: "api",
+        Actor: Actor.ActorUser,
         CreatedAt: "2026-11-14T09:00:00Z",
       },
     ]);
