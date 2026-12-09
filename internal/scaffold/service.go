@@ -12,6 +12,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/process"
@@ -104,6 +105,12 @@ func (s *Service) Preflight(recipeID string, options map[string]string) (Preflig
 // Start scaffolds an application inside an existing project. Nothing is saved
 // until the installer's own files prove the framework was created.
 func (s *Service) Start(projectID string, recipeID string, directory string, options map[string]string, tools map[string]string) (Job, error) {
+	return s.StartAs(activity.ActorUser, projectID, recipeID, directory, options, tools)
+}
+
+// StartAs is Start with the actor that asked for it recorded on the activity
+// entries the scaffold writes when it succeeds.
+func (s *Service) StartAs(actor activity.Actor, projectID string, recipeID string, directory string, options map[string]string, tools map[string]string) (Job, error) {
 	recipe, err := s.catalogue.Find(recipeID)
 	if err != nil {
 		return Job{}, err
@@ -179,7 +186,7 @@ func (s *Service) Start(projectID string, recipeID string, directory string, opt
 			ScaffoldRecipe:  recipe.ID,
 			ScaffoldOptions: encodeOptions(resolved),
 		}
-		if _, err := applications.Create(s.database, projectID, input); err != nil {
+		if _, err := applications.CreateAs(s.database, projectID, input, actor); err != nil {
 			return err
 		}
 		return nil
@@ -191,6 +198,12 @@ func (s *Service) Start(projectID string, recipeID string, directory string, opt
 // written only after the scaffold succeeds, so a failed install registers
 // nothing.
 func (s *Service) StartProject(name string, recipeID string, options map[string]string, tools map[string]string) (Job, error) {
+	return s.StartProjectAs(activity.ActorUser, name, recipeID, options, tools)
+}
+
+// StartProjectAs is StartProject with the actor that asked for it recorded on
+// the activity entries the scaffold writes when it succeeds.
+func (s *Service) StartProjectAs(actor activity.Actor, name string, recipeID string, options map[string]string, tools map[string]string) (Job, error) {
 	recipe, err := s.catalogue.Find(recipeID)
 	if err != nil {
 		return Job{}, err
@@ -234,7 +247,7 @@ func (s *Service) StartProject(name string, recipeID string, options map[string]
 		CreatedTarget: true,
 	}
 	spec.OnSuccess = func(job Job) error {
-		project, err := projects.RegisterManagedAt(s.database, name, target)
+		project, err := projects.RegisterManagedAtAs(s.database, name, target, actor)
 		if err != nil {
 			return err
 		}
@@ -257,7 +270,7 @@ func (s *Service) StartProject(name string, recipeID string, options map[string]
 			ScaffoldRecipe:  recipe.ID,
 			ScaffoldOptions: encodeOptions(resolved),
 		}
-		if _, err := applications.Create(s.database, project.ID, input); err != nil {
+		if _, err := applications.CreateAs(s.database, project.ID, input, actor); err != nil {
 			return err
 		}
 		return nil

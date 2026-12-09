@@ -207,6 +207,8 @@ func run() error {
 		Applications: appsService,
 		Services:     servicesService,
 		Domains:      networkService,
+		Scaffolds:    scaffoldService,
+		Proxy:        networkService,
 		Logs:         logsService,
 		// A mutation made through this listener came from a user of the API
 		// (the CLI or MCP), not from the window's buttons.

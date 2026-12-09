@@ -11,6 +11,7 @@ import (
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/projects"
+	"locafy.dev/desktop/internal/scaffold"
 	"locafy.dev/desktop/internal/services"
 )
 
@@ -143,6 +144,89 @@ type projectInput struct {
 	Kind string `json:"kind"`
 }
 
+// recipeView is one framework recipe a script can run: what it makes, and the
+// options it offers.
+type recipeView struct {
+	ID          string       `json:"id"`
+	Label       string       `json:"label"`
+	Language    string       `json:"language"`
+	Framework   string       `json:"framework"`
+	Description string       `json:"description"`
+	Options     []optionView `json:"options"`
+}
+
+type optionView struct {
+	Key     string   `json:"key"`
+	Label   string   `json:"label"`
+	Default string   `json:"default"`
+	Values  []string `json:"values"`
+}
+
+// scaffoldView is a scaffold run: what it will do and how it ended. Commands
+// are the exact argv it runs, so a script can show the operator before it runs.
+type scaffoldView struct {
+	ID            string   `json:"id"`
+	ProjectID     string   `json:"projectId"`
+	RecipeID      string   `json:"recipeId"`
+	Directory     string   `json:"directory"`
+	TargetPath    string   `json:"targetPath"`
+	Status        string   `json:"status"`
+	Error         string   `json:"error"`
+	Commands      []string `json:"commands"`
+	CreatedTarget bool     `json:"createdTarget"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
+	// Lines is the output captured so far, newest last.
+	Lines []string `json:"lines"`
+}
+
+// scaffoldInput is the body of a scaffold run. A project id on the route means
+// an application inside that project; the same body on /v1/scaffolds means a
+// new managed project named by Name.
+type scaffoldInput struct {
+	Recipe    string            `json:"recipe"`
+	Directory string            `json:"directory"`
+	Name      string            `json:"name"`
+	Options   map[string]string `json:"options"`
+	Tools     map[string]string `json:"tools"`
+}
+
+func viewRecipe(recipe scaffold.Recipe) recipeView {
+	view := recipeView{
+		ID:          recipe.ID,
+		Label:       recipe.Label,
+		Language:    recipe.Language,
+		Framework:   recipe.Framework,
+		Description: recipe.Description,
+	}
+	for _, option := range recipe.Options {
+		values := make([]string, 0, len(option.Values))
+		for _, value := range option.Values {
+			values = append(values, value.Value)
+		}
+		view.Options = append(view.Options, optionView{Key: option.Key, Label: option.Label, Default: option.Default, Values: values})
+	}
+	return view
+}
+
+func viewScaffold(result scaffold.JobResult) scaffoldView {
+	job := result.Job
+	return scaffoldView{
+		ID:            job.ID,
+		ProjectID:     job.ProjectID,
+		RecipeID:      job.RecipeID,
+		Directory:     job.Directory,
+		TargetPath:    job.TargetPath,
+		Status:        job.Status,
+		Error:         job.Error,
+		Commands:      job.Commands,
+		CreatedTarget: job.CreatedTarget,
+		CreatedAt:     job.CreatedAt,
+		UpdatedAt:     job.UpdatedAt,
+		Lines:         result.Lines,
+	}
+}
+
 // domainInput is the body of a domain add: the application to route to and the
 // hostname to answer on.
 type domainInput struct {
@@ -170,11 +254,18 @@ type logsView struct {
 }
 
 func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"status":    "ok",
 		"api":       Version,
 		"startedAt": h.deps.StartedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
-	})
+	}
+	// The proxy is reported here rather than behind another route: a script
+	// that asks whether the engine is up also wants to know whether local
+	// domains are being served.
+	if h.deps.Proxy != nil {
+		body["proxy"] = h.deps.Proxy.ProxyStatus()
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (h *handlers) listProjects(w http.ResponseWriter, _ *http.Request) {
@@ -372,6 +463,55 @@ func (h *handlers) deleteDomain(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *handlers) listRecipes(w http.ResponseWriter, _ *http.Request) {
+	list := h.deps.Scaffolds.Recipes()
+	views := make([]recipeView, 0, len(list))
+	for _, recipe := range list {
+		views = append(views, viewRecipe(recipe))
+	}
+	writeJSON(w, http.StatusOK, views)
+}
+
+// startScaffold runs a recipe inside an existing project. The job is returned
+// at once; its output is read from the job's own route.
+func (h *handlers) startScaffold(w http.ResponseWriter, r *http.Request) {
+	var input scaffoldInput
+	if err := decodeBody(r, &input); err != nil {
+		h.invalid(w, err)
+		return
+	}
+	job, err := h.deps.Scaffolds.StartAs(h.deps.Actor, r.PathValue("id"), input.Recipe, input.Directory, input.Options, input.Tools)
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, viewScaffold(scaffold.JobResult{Job: job}))
+}
+
+// startScaffoldProject runs a recipe into a new managed project.
+func (h *handlers) startScaffoldProject(w http.ResponseWriter, r *http.Request) {
+	var input scaffoldInput
+	if err := decodeBody(r, &input); err != nil {
+		h.invalid(w, err)
+		return
+	}
+	job, err := h.deps.Scaffolds.StartProjectAs(h.deps.Actor, input.Name, input.Recipe, input.Options, input.Tools)
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, viewScaffold(scaffold.JobResult{Job: job}))
+}
+
+func (h *handlers) getScaffold(w http.ResponseWriter, r *http.Request) {
+	result, err := h.deps.Scaffolds.Job(r.PathValue("id"))
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewScaffold(result))
+}
+
 func (h *handlers) listServices(w http.ResponseWriter, r *http.Request) {
 	list, err := h.deps.Services.List(r.PathValue("id"))
 	if err != nil {
@@ -463,7 +603,7 @@ func (h *handlers) invalid(w http.ResponseWriter, err error) {
 // else is the engine's own failure.
 func (h *handlers) failed(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, projects.ErrNotFound), errors.Is(err, applications.ErrNotFound), errors.Is(err, services.ErrNotFound), errors.Is(err, network.ErrDomainNotFound):
+	case errors.Is(err, projects.ErrNotFound), errors.Is(err, applications.ErrNotFound), errors.Is(err, services.ErrNotFound), errors.Is(err, network.ErrDomainNotFound), errors.Is(err, scaffold.ErrRecipeNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case isRefusal(err):
 		writeError(w, http.StatusConflict, "refused", err.Error())
@@ -506,7 +646,11 @@ func isRefusal(err error) bool {
 		errors.Is(err, network.ErrInvalidHostname) ||
 		errors.Is(err, network.ErrReservedHostname) ||
 		errors.Is(err, network.ErrHostnameClaimed) ||
-		errors.Is(err, network.ErrUnknownApplication)
+		errors.Is(err, network.ErrUnknownApplication) ||
+		errors.Is(err, scaffold.ErrOptionInvalid) ||
+		errors.Is(err, scaffold.ErrDestinationInvalid) ||
+		errors.Is(err, scaffold.ErrToolMissing) ||
+		errors.Is(err, scaffold.ErrTargetNotEmpty)
 }
 
 type errorBody struct {

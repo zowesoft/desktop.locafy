@@ -27,6 +27,7 @@ import (
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/projects"
+	"locafy.dev/desktop/internal/scaffold"
 	"locafy.dev/desktop/internal/services"
 )
 
@@ -119,6 +120,21 @@ type Domains interface {
 	RemoveHostnameAs(actor activity.Actor, hostname string) error
 }
 
+// Scaffolds lists the framework recipes and runs them, recording the caller as
+// the reason. The scaffold service implements it.
+type Scaffolds interface {
+	Recipes() []scaffold.Recipe
+	StartAs(actor activity.Actor, projectID string, recipeID string, directory string, options map[string]string, tools map[string]string) (scaffold.Job, error)
+	StartProjectAs(actor activity.Actor, name string, recipeID string, options map[string]string, tools map[string]string) (scaffold.Job, error)
+	Job(jobID string) (scaffold.JobResult, error)
+}
+
+// Proxy reports the local proxy's listeners and route count. The network
+// service implements it.
+type Proxy interface {
+	ProxyStatus() network.ProxyStatus
+}
+
 // Logs reads the captured output of the processes Locafy starts. The logs
 // service implements it.
 type Logs interface {
@@ -132,6 +148,8 @@ type Dependencies struct {
 	Applications Applications
 	Services     Services
 	Domains      Domains
+	Scaffolds    Scaffolds
+	Proxy        Proxy
 	Logs         Logs
 	// Actor is who asked for every mutation this listener serves. The API is
 	// the CLI's surface, so it defaults to ActorCLI.
@@ -150,7 +168,7 @@ type Server struct {
 // Start binds a loopback listener on an ephemeral port, writes the discovery
 // file and serves until Close.
 func Start(deps Dependencies) (*Server, error) {
-	if deps.Database == nil || deps.Projects == nil || deps.Applications == nil || deps.Services == nil || deps.Domains == nil || deps.Logs == nil {
+	if deps.Database == nil || deps.Projects == nil || deps.Applications == nil || deps.Services == nil || deps.Domains == nil || deps.Scaffolds == nil || deps.Proxy == nil || deps.Logs == nil {
 		return nil, errors.New("the api needs its database and the services it calls")
 	}
 	if !deps.Actor.Known() {
@@ -238,6 +256,10 @@ func Handler(deps Dependencies, token string) http.Handler {
 	mux.HandleFunc("GET /v1/projects/{id}/domains", h.listDomains)
 	mux.HandleFunc("POST /v1/projects/{id}/domains", h.createDomain)
 	mux.HandleFunc("DELETE /v1/domains/{hostname}", h.deleteDomain)
+	mux.HandleFunc("GET /v1/scaffolds/recipes", h.listRecipes)
+	mux.HandleFunc("POST /v1/scaffolds", h.startScaffoldProject)
+	mux.HandleFunc("POST /v1/projects/{id}/scaffolds", h.startScaffold)
+	mux.HandleFunc("GET /v1/scaffolds/{id}", h.getScaffold)
 	mux.HandleFunc("POST /v1/applications/{id}/start", h.startApplication)
 	mux.HandleFunc("POST /v1/applications/{id}/stop", h.stopApplication)
 	mux.HandleFunc("POST /v1/applications/{id}/restart", h.restartApplication)

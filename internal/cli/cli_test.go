@@ -53,6 +53,10 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 		{[]string{"domains", "p1"}, http.MethodGet, "/v1/projects/p1/domains"},
 		{[]string{"domain", "add", "p1", "a1", "api.demo.test"}, http.MethodPost, "/v1/projects/p1/domains"},
 		{[]string{"domain", "rm", "api.demo.test"}, http.MethodDelete, "/v1/domains/api.demo.test"},
+		{[]string{"scaffold"}, http.MethodGet, "/v1/scaffolds/recipes"},
+		{[]string{"scaffold", "status", "j1"}, http.MethodGet, "/v1/scaffolds/j1"},
+		{[]string{"scaffold", "laravel", "--name", "Demo"}, http.MethodPost, "/v1/scaffolds"},
+		{[]string{"scaffold", "p1", "laravel", "--dir", "web"}, http.MethodPost, "/v1/projects/p1/scaffolds"},
 	}
 	for _, testCase := range cases {
 		t.Run(strings.Join(testCase.args, " "), func(t *testing.T) {
@@ -62,7 +66,7 @@ func TestRoutesReachTheApiTheyName(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				// Collection reads answer with an array; the others with an
 				// object, so the human renderer sees the shape it expects.
-				if r.Method == http.MethodGet && (r.URL.Path == "/v1/projects" || strings.HasSuffix(r.URL.Path, "/applications") || strings.HasSuffix(r.URL.Path, "/services") || strings.HasSuffix(r.URL.Path, "/domains")) {
+				if r.Method == http.MethodGet && (r.URL.Path == "/v1/projects" || r.URL.Path == "/v1/scaffolds/recipes" || strings.HasSuffix(r.URL.Path, "/applications") || strings.HasSuffix(r.URL.Path, "/services") || strings.HasSuffix(r.URL.Path, "/domains")) {
 					_, _ = w.Write([]byte(`[]`))
 					return
 				}
@@ -117,6 +121,99 @@ func TestWriteVerbsSendTheirJSONBodies(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A scaffold run carries the recipe, the folder and every option and tool the
+// operator named; the repeatable flags must not overwrite each other.
+func TestScaffoldSendsItsRecipeFolderAndOptions(t *testing.T) {
+	var seen map[string]any
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&seen); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"id":"j1","status":"running"}`))
+	})
+	var out, errOut bytes.Buffer
+	args := []string{"scaffold", "p1", "laravel", "--dir", "web",
+		"--option", "starterKit=react", "--option", "database=sqlite", "--tool", "node=/usr/bin/node"}
+	if code := RunWithClient(client, args, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if seen["recipe"] != "laravel" || seen["directory"] != "web" {
+		t.Fatalf("body = %v, want the recipe and the folder", seen)
+	}
+	options, _ := seen["options"].(map[string]any)
+	if options["starterKit"] != "react" || options["database"] != "sqlite" {
+		t.Fatalf("options = %v, want both choices", options)
+	}
+	tools, _ := seen["tools"].(map[string]any)
+	if tools["node"] != "/usr/bin/node" {
+		t.Fatalf("tools = %v, want the named path", tools)
+	}
+
+	seen = nil
+	if code := RunWithClient(client, []string{"scaffold", "laravel", "--name", "Demo"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if seen["name"] != "Demo" || seen["recipe"] != "laravel" {
+		t.Fatalf("body = %v, want the name and the recipe", seen)
+	}
+}
+
+func TestStatusNamesTheProxy(t *testing.T) {
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","api":"v1","startedAt":"2026-12-09T10:00:00Z",
+			"proxy":{"running":true,"httpAddress":"127.0.0.1:80","httpsAddress":"127.0.0.1:443","routes":2,"error":""}}`))
+	})
+	var out, errOut bytes.Buffer
+	if code := RunWithClient(client, []string{"status"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	for _, want := range []string{"127.0.0.1:80", "127.0.0.1:443", "2 route(s)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output = %q, want %q", out.String(), want)
+		}
+	}
+
+	client = engine(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","api":"v1","startedAt":"2026-12-09T10:00:00Z",
+			"proxy":{"running":false,"error":"no local port could be bound"}}`))
+	})
+	out.Reset()
+	if code := RunWithClient(client, []string{"status"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "proxy stopped") || !strings.Contains(out.String(), "no local port could be bound") {
+		t.Fatalf("output = %q, want the stopped proxy and its reason", out.String())
+	}
+}
+
+func TestScaffoldListsRecipesAndShowsAJob(t *testing.T) {
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/recipes") {
+			_, _ = w.Write([]byte(`[{"id":"laravel","label":"Laravel","language":"PHP"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"j1","recipeId":"laravel","status":"failed","targetPath":"/tmp/demo/web",
+			"error":"a required tool is not installed: Composer","lines":["composer create-project"]}`))
+	})
+	var out, errOut bytes.Buffer
+	if code := RunWithClient(client, []string{"scaffold"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "laravel") || !strings.Contains(out.String(), "Laravel") {
+		t.Fatalf("output = %q, want the recipe and its label", out.String())
+	}
+
+	out.Reset()
+	if code := RunWithClient(client, []string{"scaffold", "status", "j1"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	for _, want := range []string{"j1", "failed", "/tmp/demo/web", "not installed", "composer create-project"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output = %q, want %q", out.String(), want)
+		}
 	}
 }
 

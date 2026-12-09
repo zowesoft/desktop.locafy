@@ -136,6 +136,12 @@ func RegisterManagedAt(database *sql.DB, name string, root string) (Project, err
 	return registerManagedAt(database, name, root, activity.ActorUser)
 }
 
+// RegisterManagedAtAs is RegisterManagedAt with the actor that asked for it
+// recorded on the activity entry, for a project a script scaffolded.
+func RegisterManagedAtAs(database *sql.DB, name string, root string, actor activity.Actor) (Project, error) {
+	return registerManagedAt(database, name, root, actor)
+}
+
 func registerManagedAt(database *sql.DB, name string, root string, actor activity.Actor) (Project, error) {
 	name, err := cleanName(name)
 	if err != nil {

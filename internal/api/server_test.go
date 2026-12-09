@@ -19,6 +19,7 @@ import (
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/projects"
+	"locafy.dev/desktop/internal/scaffold"
 	"locafy.dev/desktop/internal/services"
 	"locafy.dev/desktop/internal/settings"
 )
@@ -124,6 +125,50 @@ func (f *fakeDomains) RemoveHostnameAs(_ activity.Actor, hostname string) error 
 	return f.err
 }
 
+type fakeScaffolds struct {
+	started          scaffold.Job
+	startedProject   scaffold.Job
+	startedRecipe    string
+	startedDirectory string
+	startedName      string
+	startedOptions   map[string]string
+	actor            activity.Actor
+	job              scaffold.JobResult
+	err              error
+}
+
+func (f *fakeScaffolds) Recipes() []scaffold.Recipe {
+	return []scaffold.Recipe{{ID: "laravel", Label: "Laravel", Language: "PHP", Framework: "Laravel",
+		Options: []scaffold.Option{{Key: "starterKit", Label: "Starter kit", Default: "none",
+			Values: []scaffold.OptionValue{{Value: "none", Label: "None"}, {Value: "react", Label: "React"}}}}}}
+}
+
+func (f *fakeScaffolds) StartAs(actor activity.Actor, _ string, recipeID string, directory string, options map[string]string, _ map[string]string) (scaffold.Job, error) {
+	f.actor = actor
+	f.startedRecipe = recipeID
+	f.startedDirectory = directory
+	f.startedOptions = options
+	return f.started, f.err
+}
+
+func (f *fakeScaffolds) StartProjectAs(actor activity.Actor, name string, recipeID string, options map[string]string, _ map[string]string) (scaffold.Job, error) {
+	f.actor = actor
+	f.startedName = name
+	f.startedRecipe = recipeID
+	f.startedOptions = options
+	return f.startedProject, f.err
+}
+
+func (f *fakeScaffolds) Job(string) (scaffold.JobResult, error) {
+	return f.job, f.err
+}
+
+type fakeProxy struct {
+	status network.ProxyStatus
+}
+
+func (f *fakeProxy) ProxyStatus() network.ProxyStatus { return f.status }
+
 type fakeLogs struct {
 	filter  logs.Filter
 	entries []logs.Entry
@@ -154,6 +199,8 @@ type fakes struct {
 	apps     *fakeApplications
 	services *fakeServices
 	domains  *fakeDomains
+	scaffold *fakeScaffolds
+	proxy    *fakeProxy
 	logs     *fakeLogs
 }
 
@@ -164,6 +211,12 @@ func testDeps(t *testing.T) (Dependencies, fakes) {
 		domains:  &fakeDomains{},
 		apps:     &fakeApplications{report: &applications.ProjectReport{ProjectID: "p1", Started: []string{"web"}}},
 		services: &fakeServices{},
+		scaffold: &fakeScaffolds{
+			started:        scaffold.Job{ID: "j1", ProjectID: "p1", RecipeID: "laravel", Directory: "web", TargetPath: "/tmp/demo/web", Status: "running"},
+			startedProject: scaffold.Job{ID: "j2", RecipeID: "laravel", TargetPath: "/tmp/work/Demo", Status: "running", CreatedTarget: true},
+			job:            scaffold.JobResult{Job: scaffold.Job{ID: "j1", RecipeID: "laravel", Status: "succeeded", TargetPath: "/tmp/demo/web"}, Lines: []string{"composer create-project"}},
+		},
+		proxy: &fakeProxy{status: network.ProxyStatus{Running: true, HTTPAddress: "127.0.0.1:80", HTTPSAddress: "127.0.0.1:443", Routes: 2}},
 		logs: &fakeLogs{entries: []logs.Entry{
 			{ID: 1, Layer: logs.LayerApplication, SourceID: "a1", Source: "web", Level: logs.LevelInfo, Line: "listening on 3000"},
 		}},
@@ -174,6 +227,8 @@ func testDeps(t *testing.T) (Dependencies, fakes) {
 		Applications: made.apps,
 		Services:     made.services,
 		Domains:      made.domains,
+		Scaffolds:    made.scaffold,
+		Proxy:        made.proxy,
 		Logs:         made.logs,
 		StartedAt:    time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC),
 	}
@@ -490,6 +545,8 @@ func TestAMutationThroughTheAPIIsRecordedAsTheCLI(t *testing.T) {
 		Applications: &fakeApplications{},
 		Services:     &fakeServices{},
 		Domains:      &fakeDomains{},
+		Scaffolds:    &fakeScaffolds{},
+		Proxy:        &fakeProxy{},
 		Logs:         &fakeLogs{},
 		StartedAt:    time.Now(),
 	}
@@ -506,6 +563,91 @@ func TestAMutationThroughTheAPIIsRecordedAsTheCLI(t *testing.T) {
 	}
 	if actor != string(activity.ActorCLI) || action != "Project created" {
 		t.Fatalf("entry = %q by %q, want Project created by cli", action, actor)
+	}
+}
+
+// The health route also answers whether local domains are being served, so one
+// status call tells a script all it needs.
+func TestHealthReportsTheProxy(t *testing.T) {
+	deps, _ := testDeps(t)
+	handler := Handler(deps, "token")
+
+	recorder := request(t, handler, http.MethodGet, "/v1/health", "token")
+	var health struct {
+		Proxy struct {
+			Running      bool   `json:"running"`
+			HTTPAddress  string `json:"httpAddress"`
+			HTTPSAddress string `json:"httpsAddress"`
+			Routes       int    `json:"routes"`
+		} `json:"proxy"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &health); err != nil {
+		t.Fatalf("decode health: %v", err)
+	}
+	if !health.Proxy.Running || health.Proxy.HTTPAddress != "127.0.0.1:80" || health.Proxy.Routes != 2 {
+		t.Fatalf("proxy = %+v, want the running proxy's own state", health.Proxy)
+	}
+}
+
+func TestScaffoldRoutesListRunAndReport(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "token")
+
+	recorder := request(t, handler, http.MethodGet, "/v1/scaffolds/recipes", "token")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("recipes: status = %d", recorder.Code)
+	}
+	var recipes []recipeView
+	if err := json.Unmarshal(recorder.Body.Bytes(), &recipes); err != nil {
+		t.Fatalf("decode recipes: %v", err)
+	}
+	if len(recipes) != 1 || recipes[0].ID != "laravel" || len(recipes[0].Options) != 1 || recipes[0].Options[0].Key != "starterKit" {
+		t.Fatalf("recipes = %+v, want the catalogue with its options", recipes)
+	}
+
+	recorder = requestBody(t, handler, http.MethodPost, "/v1/projects/p1/scaffolds", "token",
+		`{"recipe":"laravel","directory":"web","options":{"starterKit":"react"}}`)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("start: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if made.scaffold.startedRecipe != "laravel" || made.scaffold.startedDirectory != "web" || made.scaffold.startedOptions["starterKit"] != "react" {
+		t.Fatalf("scaffold service saw %q in %q with %v", made.scaffold.startedRecipe, made.scaffold.startedDirectory, made.scaffold.startedOptions)
+	}
+	if made.scaffold.actor != activity.ActorCLI {
+		t.Fatalf("actor = %q, want cli", made.scaffold.actor)
+	}
+	var job scaffoldView
+	if err := json.Unmarshal(recorder.Body.Bytes(), &job); err != nil {
+		t.Fatalf("decode job: %v", err)
+	}
+	if job.ID != "j1" || job.Status != "running" || job.TargetPath != "/tmp/demo/web" {
+		t.Fatalf("job = %+v, want the run's own id, status and target", job)
+	}
+
+	recorder = requestBody(t, handler, http.MethodPost, "/v1/scaffolds", "token", `{"recipe":"laravel","name":"Demo"}`)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("new project: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if made.scaffold.startedName != "Demo" {
+		t.Fatalf("name = %q, want the body's own name", made.scaffold.startedName)
+	}
+
+	recorder = request(t, handler, http.MethodGet, "/v1/scaffolds/j1", "token")
+	var result scaffoldView
+	if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode job: %v", err)
+	}
+	if result.Status != "succeeded" || len(result.Lines) != 1 {
+		t.Fatalf("job = %+v, want the captured output", result)
+	}
+
+	made.scaffold.err = scaffold.ErrRecipeNotFound
+	if recorder := requestBody(t, handler, http.MethodPost, "/v1/scaffolds", "token", `{"recipe":"nope","name":"Demo"}`); recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 for an unknown recipe", recorder.Code)
+	}
+	made.scaffold.err = scaffold.ErrToolMissing
+	if recorder := requestBody(t, handler, http.MethodPost, "/v1/projects/p1/scaffolds", "token", `{"recipe":"laravel","directory":"web"}`); recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 for a missing tool", recorder.Code)
 	}
 }
 
