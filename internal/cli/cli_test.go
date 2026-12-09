@@ -200,6 +200,22 @@ func TestStatusNamesTheProxy(t *testing.T) {
 	}
 }
 
+// --json is the documented interface, so the proxy object must arrive in the
+// same shape the API sends, not reformatted into the human lines.
+func TestStatusJsonKeepsTheProxyObject(t *testing.T) {
+	body := `{"status":"ok","api":"v1","startedAt":"2026-12-09T10:00:00Z","proxy":{"running":true,"httpAddress":"127.0.0.1:80","httpsAddress":"127.0.0.1:443","routes":2,"error":""}}`
+	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	})
+	var out, errOut bytes.Buffer
+	if code := RunWithClient(client, []string{"status", "--json"}, &out, &errOut); code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if strings.TrimSpace(out.String()) != body {
+		t.Fatalf("output = %q, want the engine's body unchanged", out.String())
+	}
+}
+
 func TestScaffoldListsRecipesAndShowsAJob(t *testing.T) {
 	client := engine(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/recipes") {
