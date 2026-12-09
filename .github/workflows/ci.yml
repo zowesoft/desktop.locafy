@@ -79,6 +79,15 @@ jobs:
       - name: Test
         run: go test ./...
 
+      # The application lifecycle tests start, stream and kill real processes,
+      # branching on the host platform. Naming them here is what makes the
+      # per-platform runtime evidence readable in this run's log (DESK-APP-002).
+      - name: Test the application lifecycle by name
+        run: >
+          go test -v -count=1
+          -run 'TestStart|TestStop|TestSupervise|TestFailingProcess|TestProjectStop|TestProjectStart|TestProjectRestart'
+          ./internal/applications
+
       # The full application build: production frontend bundle plus the Go
       # binary, exactly as a local build produces it.
       - name: Build the application
