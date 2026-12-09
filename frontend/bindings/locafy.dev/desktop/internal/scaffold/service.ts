@@ -14,6 +14,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as activity$0 from "../activity/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
@@ -92,10 +96,26 @@ export function Start(projectID: string, recipeID: string, directory: string, op
 }
 
 /**
+ * StartAs is Start with the actor that asked for it recorded on the activity
+ * entries the scaffold writes when it succeeds.
+ */
+export function StartAs(actor: activity$0.Actor, projectID: string, recipeID: string, directory: string, options: { [_ in string]?: string } | null, tools: { [_ in string]?: string } | null): $CancellablePromise<$models.Job> {
+    return $Call.ByID(4142563267, actor, projectID, recipeID, directory, options, tools);
+}
+
+/**
  * StartProject creates a managed project from a recipe. The project row is
  * written only after the scaffold succeeds, so a failed install registers
  * nothing.
  */
 export function StartProject(name: string, recipeID: string, options: { [_ in string]?: string } | null, tools: { [_ in string]?: string } | null): $CancellablePromise<$models.Job> {
     return $Call.ByID(1605344324, name, recipeID, options, tools);
+}
+
+/**
+ * StartProjectAs is StartProject with the actor that asked for it recorded on
+ * the activity entries the scaffold writes when it succeeds.
+ */
+export function StartProjectAs(actor: activity$0.Actor, name: string, recipeID: string, options: { [_ in string]?: string } | null, tools: { [_ in string]?: string } | null): $CancellablePromise<$models.Job> {
+    return $Call.ByID(2993360836, actor, name, recipeID, options, tools);
 }
