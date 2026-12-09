@@ -37,12 +37,12 @@ tasks:
   path:add:
     summary: Puts locafy-cli on the current user's Path
     cmds:
-      - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/locafy-path.ps1
+      - '{{if eq .GOOS "windows"}}powershell -NoProfile -ExecutionPolicy Bypass -File scripts/locafy-path.ps1{{else}}sh scripts/locafy-path.sh{{end}}'
 
   path:remove:
     summary: Takes locafy-cli off the current user's Path again
     cmds:
-      - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/locafy-path.ps1 -Remove
+      - '{{if eq .GOOS "windows"}}powershell -NoProfile -ExecutionPolicy Bypass -File scripts/locafy-path.ps1 -Remove{{else}}sh scripts/locafy-path.sh --remove{{end}}'
 
   package:
     summary: Packages a production build of the application

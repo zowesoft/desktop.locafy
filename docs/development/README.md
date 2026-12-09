@@ -2,9 +2,11 @@
 
 ## Running the CLI from any folder
 
-`task build:cli` writes `bin/locafy-cli.exe`. To make it reachable by name in a
-new terminal, run this once from the repository root (Windows, no administrator
-rights):
+`task build:cli` writes `bin/locafy-cli.exe` on Windows and `bin/locafy-cli` on
+macOS and Linux. To make it reachable by name in a new terminal, run this once
+from the repository root. It needs no administrator rights on any platform:
+
+**Windows**, which adds `bin` to the user `Path`:
 
 ```powershell
 task path:add
@@ -14,14 +16,28 @@ It adds `bin` to the current user's `Path` and changes nothing else. Open a new
 terminal afterwards, then `locafy-cli status` works in any folder. The same
 folder holds `locafy.exe`, so the desktop binary is reachable by name too.
 
-To undo it, run:
+**macOS and Linux**, which adds one marked block to the start-up file of your
+shell (`.zshrc` for zsh; `.bashrc` or `.profile` for bash):
 
-```powershell
+```sh
+task path:add
+```
+
+The block is three lines between `# >>> locafy-cli path >>>` and
+`# <<< locafy-cli path <<<`. Open a new terminal, or run `. ~/.zshrc` (or the
+file the task named), then `locafy-cli status` works in any folder. A second run
+replaces the block instead of adding another one.
+
+To undo it on any platform, run:
+
+```sh
 task path:remove
 ```
 
-The entry is removed and every other `Path` entry is left as it was. The script
-behind both tasks is `scripts/locafy-path.ps1`. — desktop.locafy
+On Windows the entry is removed from the user `Path`; on macOS and Linux the
+marked block is taken out. Every other line in the file and every other `Path`
+entry is left as it was. The scripts behind the tasks are
+`scripts/locafy-path.ps1` and `scripts/locafy-path.sh`. — desktop.locafy
 
 Verified toolchain and workflow for this repository. The toolchain decision and evidence are recorded in [`decisions/ADR-0002-verified-toolchain.md`](decisions/ADR-0002-verified-toolchain.md).
 
