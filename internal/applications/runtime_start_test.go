@@ -43,7 +43,7 @@ func TestStartResolvesTheAssignedRuntimeBeforeTheMachinePATH(t *testing.T) {
 	// Without an assignment the machine PATH decides, and it answers with the
 	// fallback.
 	events := &recorder{}
-	supervisor := NewSupervisor(database, events.emit)
+	supervisor := newTestSupervisor(t, database, events.emit)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatalf("start without an assignment: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestStartResolvesTheAssignedRuntimeBeforeTheMachinePATH(t *testing.T) {
 	}
 
 	events = &recorder{}
-	supervisor = NewSupervisor(database, events.emit)
+	supervisor = newTestSupervisor(t, database, events.emit)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatalf("start with an assignment: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestStartResolvesTheAssignedRuntimeBeforeTheMachinePATH(t *testing.T) {
 
 func TestStartRefusesAnAssignedRuntimeThatIsGone(t *testing.T) {
 	database := openDatabase(t)
-	bin := script(t, t.TempDir(), "server", 0, true)
+	bin := script(t, scriptDir(t), "server", 0, true)
 	app, _ := applicationWithCommand(t, database, quoteCommand(bin))
 
 	id := stubRuntime(t, "python", "stubtool.cmd")
@@ -89,7 +89,7 @@ func TestStartRefusesAnAssignedRuntimeThatIsGone(t *testing.T) {
 		t.Fatalf("remove the stub: %v", err)
 	}
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(app.ID); err == nil {
 		t.Fatal("start succeeded for a runtime that is not installed any more")
 	}

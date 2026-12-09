@@ -26,7 +26,9 @@ func script(t *testing.T, dir string, name string, exitCode int, wait bool) stri
 		content.WriteString("@echo off\r\necho stub ready\r\n")
 		if wait {
 			// ping is the portable way to wait without a console timeout.
-			content.WriteString("ping -n 6 127.0.0.1 >nul\r\n")
+			// Long enough that a test's own stop is what ends the process, not
+			// this timer.
+			content.WriteString("ping -n 120 127.0.0.1 >nul\r\n")
 		}
 		if exitCode != 0 {
 			content.WriteString("echo stub refusing 1>&2\r\n")
@@ -42,7 +44,9 @@ func script(t *testing.T, dir string, name string, exitCode int, wait bool) stri
 	var content strings.Builder
 	content.WriteString("#!/bin/sh\necho stub ready\n")
 	if wait {
-		content.WriteString("sleep 5\n")
+		// Long enough that a test's own stop is what ends the process, not the
+		// timer.
+		content.WriteString("sleep 120\n")
 	}
 	if exitCode != 0 {
 		content.WriteString("echo stub refusing 1>&2\n")
@@ -52,6 +56,45 @@ func script(t *testing.T, dir string, name string, exitCode int, wait bool) stri
 		t.Fatal(err)
 	}
 	return path
+}
+
+// newTestSupervisor returns a supervisor whose processes are stopped before the
+// test's temporary folders are removed: on Windows a child still holding its
+// working directory open makes Go's TempDir cleanup fail an otherwise passing
+// test. Every supervisor a test creates this way is stopped at the end.
+func newTestSupervisor(t *testing.T, database *sql.DB, emit func(string, any)) *Supervisor {
+	t.Helper()
+	supervisor := NewSupervisor(database, emit)
+	t.Cleanup(func() {
+		supervisor.StopAll()
+	})
+	return supervisor
+}
+
+// testDir returns a directory that is removed on a best effort: on Windows a
+// just-stopped child can hold its working directory open for a moment, and Go's
+// TempDir cleanup would then fail an otherwise passing test.
+func testDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "locafy-app-test-*")
+	if err != nil {
+		t.Fatalf("make a test directory: %v", err)
+	}
+	t.Cleanup(func() {
+		for attempt := 0; attempt < 20; attempt++ {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
+// scriptDir returns a directory for the stub executables a test runs.
+func scriptDir(t *testing.T) string {
+	t.Helper()
+	return testDir(t)
 }
 
 func itoa(value int) string {
@@ -140,11 +183,11 @@ func waitForStatus(t *testing.T, database *sql.DB, id string, want string) Appli
 
 func TestStartStreamsOutputAndRecordsTheExitCode(t *testing.T) {
 	database := openDatabase(t)
-	bin := script(t, t.TempDir(), "quick", 0, false)
+	bin := script(t, scriptDir(t), "quick", 0, false)
 	app, _ := applicationWithCommand(t, database, quoteCommand(bin))
 
 	events := &recorder{}
-	supervisor := NewSupervisor(database, events.emit)
+	supervisor := newTestSupervisor(t, database, events.emit)
 
 	started, err := supervisor.Start(app.ID)
 	if err != nil {
@@ -171,10 +214,10 @@ func TestStartStreamsOutputAndRecordsTheExitCode(t *testing.T) {
 
 func TestStartRefusesASecondCopyAndStopKillsTheTree(t *testing.T) {
 	database := openDatabase(t)
-	bin := script(t, t.TempDir(), "server", 0, true)
+	bin := script(t, scriptDir(t), "server", 0, true)
 	app, _ := applicationWithCommand(t, database, quoteCommand(bin))
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -210,10 +253,10 @@ func TestStartRefusesASecondCopyAndStopKillsTheTree(t *testing.T) {
 
 func TestFailingProcessRecordsTheErrorAndItsExitCode(t *testing.T) {
 	database := openDatabase(t)
-	bin := script(t, t.TempDir(), "failing", 3, false)
+	bin := script(t, scriptDir(t), "failing", 3, false)
 	app, _ := applicationWithCommand(t, database, quoteCommand(bin))
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -229,7 +272,7 @@ func TestFailingProcessRecordsTheErrorAndItsExitCode(t *testing.T) {
 
 func TestStartExplainsWhyItCannotRun(t *testing.T) {
 	database := openDatabase(t)
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 
 	empty, _ := applicationWithCommand(t, database, "")
 	if _, err := supervisor.Start(empty.ID); !errors.Is(err, ErrNoStartCommand) {
@@ -351,7 +394,7 @@ func TestSuperviseStopsReadingWhenAnOrphanHoldsThePipe(t *testing.T) {
 	app, _ := applicationWithCommand(t, database, command)
 
 	events := &recorder{}
-	supervisor := NewSupervisor(database, events.emit)
+	supervisor := newTestSupervisor(t, database, events.emit)
 	t.Cleanup(supervisor.StopAll)
 
 	started := time.Now()
@@ -370,9 +413,9 @@ func TestSuperviseStopsReadingWhenAnOrphanHoldsThePipe(t *testing.T) {
 
 func TestStopDecidesFromTheProcessExitRatherThanItsRecord(t *testing.T) {
 	database := openDatabase(t)
-	app, _ := applicationWithCommand(t, database, quoteCommand(script(t, t.TempDir(), "live", 0, true)))
+	app, _ := applicationWithCommand(t, database, quoteCommand(script(t, scriptDir(t), "live", 0, true)))
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	t.Cleanup(supervisor.StopAll)
 
 	previousStop := stopTimeout
@@ -408,9 +451,9 @@ func TestStopDecidesFromTheProcessExitRatherThanItsRecord(t *testing.T) {
 
 func TestStopStillFailsWhenTheProcessIsAliveAtTheDeadline(t *testing.T) {
 	database := openDatabase(t)
-	app, _ := applicationWithCommand(t, database, quoteCommand(script(t, t.TempDir(), "live", 0, true)))
+	app, _ := applicationWithCommand(t, database, quoteCommand(script(t, scriptDir(t), "live", 0, true)))
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 
 	previousStop, previousAlive := stopTimeout, processAlive
 	stopTimeout = 250 * time.Millisecond

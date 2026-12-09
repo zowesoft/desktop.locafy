@@ -41,7 +41,7 @@ func TestUsageComputesTheDeltaBetweenSamples(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	app := projectApplication(t, database, project, "api", live)
 
 	// A synthetic run with a canned tree: root 4242 with one child, 0.12 CPU
@@ -52,7 +52,7 @@ func TestUsageComputesTheDeltaBetweenSamples(t *testing.T) {
 		map[int][]int{4242: {4243}},
 	)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	events := &runRecorder{}
 	supervisor.emit = events.emit
 	synthetic := &run{done: make(chan struct{})}
@@ -97,12 +97,12 @@ func TestProjectUsageSumsRunningApplications(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	one := projectApplication(t, database, project, "api", live)
 	two := projectApplication(t, database, project, "worker", live)
 	projectApplication(t, database, project, "idle", "")
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(one.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestProjectUsageOfAnIdleProjectIsZero(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	projectApplication(t, database, project, "api", live)
 
 	report, err := NewSupervisor(database, nil).ProjectUsage(project.ID)
@@ -161,10 +161,10 @@ func TestUsageBaselineIsDroppedWhenTheProcessEnds(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	app := projectApplication(t, database, project, "api", live)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatal(err)
 	}

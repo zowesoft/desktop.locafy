@@ -73,7 +73,7 @@ func TestProjectStartFollowsTheDependencyOrder(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	store := projectApplication(t, database, project, "database", live)
 	api := projectApplication(t, database, project, "api", live)
 	web := projectApplication(t, database, project, "web", live)
@@ -85,7 +85,7 @@ func TestProjectStartFollowsTheDependencyOrder(t *testing.T) {
 	}
 
 	events := &runRecorder{}
-	supervisor := NewSupervisor(database, events.emit)
+	supervisor := newTestSupervisor(t, database, events.emit)
 	report, err := supervisor.StartProject(project.ID)
 	if err != nil {
 		t.Fatalf("start project: %v", err)
@@ -117,7 +117,7 @@ func TestProjectStartChecksRuntimesBeforeStarting(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	broken := projectApplication(t, database, project, "api", live)
 	projectApplication(t, database, project, "web", live)
 	// Written straight to the column: the assignment was valid when it was
@@ -127,7 +127,7 @@ func TestProjectStartChecksRuntimesBeforeStarting(t *testing.T) {
 		t.Fatalf("assign runtime: %v", err)
 	}
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	t.Cleanup(func() { _, _ = supervisor.StopProject(project.ID) })
 	report, err := supervisor.StartProject(project.ID)
 	if err != nil {
@@ -159,9 +159,9 @@ func TestProjectStartLeavesARunningApplicationAloneWhenItsRuntimeIsGone(t *testi
 	fastReady(t)
 	project := newProject(t, database)
 	app := projectApplication(t, database, project, "web",
-		quoteCommand(script(t, t.TempDir(), "live", 0, true)))
+		quoteCommand(script(t, scriptDir(t), "live", 0, true)))
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	t.Cleanup(func() { _, _ = supervisor.StopProject(project.ID) })
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatalf("start: %v", err)
@@ -200,14 +200,14 @@ func TestProjectStartSkipsDependentsOfAFailedApplication(t *testing.T) {
 	settleWait = 3 * time.Second
 	project := newProject(t, database)
 
-	broken := quoteCommand(script(t, t.TempDir(), "broken", 3, false))
+	broken := quoteCommand(script(t, scriptDir(t), "broken", 3, false))
 	api := projectApplication(t, database, project, "api", broken)
-	worker := projectApplication(t, database, project, "worker", quoteCommand(script(t, t.TempDir(), "worker", 0, true)))
+	worker := projectApplication(t, database, project, "worker", quoteCommand(script(t, scriptDir(t), "worker", 0, true)))
 	if err := SetDependencies(database, worker.ID, []string{api.ID}); err != nil {
 		t.Fatal(err)
 	}
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	report, err := supervisor.StartProject(project.ID)
 	if err != nil {
 		t.Fatalf("start project: %v", err)
@@ -234,7 +234,7 @@ func TestProjectStartWaitsForADependencyToAnswer(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	store := projectApplication(t, database, project, "database", live)
 	api := projectApplication(t, database, project, "api", live)
 	if err := SetDependencies(database, api.ID, []string{store.ID}); err != nil {
@@ -247,7 +247,7 @@ func TestProjectStartWaitsForADependencyToAnswer(t *testing.T) {
 		func(pid int, root int) bool { return pid == 4242 && root > 0 })
 	fakeHealth(t, func(port int) error { return errors.New("connection refused") })
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	report, err := supervisor.StartProject(project.ID)
 	if err != nil {
 		t.Fatalf("start project: %v", err)
@@ -271,7 +271,7 @@ func TestProjectStartAcceptsAPortlessDependency(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	worker := projectApplication(t, database, project, "worker", live)
 	api := projectApplication(t, database, project, "api", live)
 	if err := SetDependencies(database, api.ID, []string{worker.ID}); err != nil {
@@ -281,7 +281,7 @@ func TestProjectStartAcceptsAPortlessDependency(t *testing.T) {
 	// Nothing listens anywhere: the worker cannot prove more than running.
 	fakePorts(t, nil, func(pid int, root int) bool { return true })
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	report, err := supervisor.StartProject(project.ID)
 	if err != nil {
 		t.Fatalf("start project: %v", err)
@@ -298,10 +298,10 @@ func TestProjectStartSkipsApplicationsAlreadyRunning(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	app := projectApplication(t, database, project, "api", live)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestProjectStopRunsInTheReverseOrder(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	store := projectApplication(t, database, project, "database", live)
 	api := projectApplication(t, database, project, "api", live)
 	web := projectApplication(t, database, project, "web", live)
@@ -337,7 +337,7 @@ func TestProjectStopRunsInTheReverseOrder(t *testing.T) {
 	}
 
 	events := &runRecorder{}
-	supervisor := NewSupervisor(database, events.emit)
+	supervisor := newTestSupervisor(t, database, events.emit)
 	if _, err := supervisor.StartProject(project.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -369,10 +369,10 @@ func TestProjectRestartStopsAndStartsTheApplications(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	app := projectApplication(t, database, project, "api", live)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.StartProject(project.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -400,10 +400,10 @@ func TestProjectActionsRefuseWhileOneIsRunning(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	projectApplication(t, database, project, "api", live)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	release, claimErr := supervisor.claimProject(project.ID, "starting")
 	if claimErr != nil {
 		t.Fatal(claimErr)
@@ -428,12 +428,12 @@ func TestProjectStateWords(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
-	broken := quoteCommand(script(t, t.TempDir(), "broken", 3, false))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
+	broken := quoteCommand(script(t, scriptDir(t), "broken", 3, false))
 	one := projectApplication(t, database, project, "api", live)
 	two := projectApplication(t, database, project, "worker", broken)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	state := func(want string) {
 		t.Helper()
 		got, err := supervisor.ProjectState(project.ID)
@@ -470,11 +470,11 @@ func TestProjectStatesCoverEveryProject(t *testing.T) {
 	first := newProject(t, database)
 	second := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	app := projectApplication(t, database, first, "api", live)
-	broken := projectApplication(t, database, second, "worker", quoteCommand(script(t, t.TempDir(), "broken", 3, false)))
+	broken := projectApplication(t, database, second, "worker", quoteCommand(script(t, scriptDir(t), "broken", 3, false)))
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -502,10 +502,10 @@ func TestProjectStartRecordsActivity(t *testing.T) {
 	fastReady(t)
 	project := newProject(t, database)
 
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	projectApplication(t, database, project, "api", live)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.StartProject(project.ID); err != nil {
 		t.Fatal(err)
 	}

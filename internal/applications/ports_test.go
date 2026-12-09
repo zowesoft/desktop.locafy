@@ -52,7 +52,7 @@ func waitForRecordedPort(t *testing.T, database *sql.DB, id string, want int) Ap
 
 func TestStartRecordsThePortTheApplicationListensOn(t *testing.T) {
 	database := openDatabase(t)
-	bin := script(t, t.TempDir(), "server", 0, true)
+	bin := script(t, scriptDir(t), "server", 0, true)
 	app, _ := applicationWithCommand(t, database, quoteCommand(bin))
 
 	fakePorts(t, []listener{
@@ -61,7 +61,7 @@ func TestStartRecordsThePortTheApplicationListensOn(t *testing.T) {
 	}, func(pid int, root int) bool { return pid == 4242 && root > 0 })
 
 	events := &recorder{}
-	supervisor := NewSupervisor(database, events.emit)
+	supervisor := newTestSupervisor(t, database, events.emit)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestStartRecordsThePortTheApplicationListensOn(t *testing.T) {
 
 func TestStartRefusesWhenTheRecordedPortIsHeld(t *testing.T) {
 	database := openDatabase(t)
-	bin := script(t, t.TempDir(), "server", 0, true)
+	bin := script(t, scriptDir(t), "server", 0, true)
 	app, _ := applicationWithCommand(t, database, quoteCommand(bin))
 	setRecordedPort(t, database, app.ID, 8123)
 
@@ -89,7 +89,7 @@ func TestStartRefusesWhenTheRecordedPortIsHeld(t *testing.T) {
 		{Port: 8123, PID: 777, Process: "python.exe"},
 	}, func(pid int, root int) bool { return false })
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	_, err := supervisor.Start(app.ID)
 	if !errors.Is(err, ErrPortInUse) {
 		t.Fatalf("err = %v, want the port-in-use refusal", err)
@@ -123,7 +123,7 @@ func TestStartRefusesWhenTheRecordedPortIsHeld(t *testing.T) {
 
 func TestStartNamesTheLocafyApplicationHoldingThePort(t *testing.T) {
 	database := openDatabase(t)
-	bin := script(t, t.TempDir(), "server", 0, true)
+	bin := script(t, scriptDir(t), "server", 0, true)
 	holder, _ := applicationWithCommand(t, database, quoteCommand(bin))
 	second, _ := applicationWithCommand(t, database, quoteCommand(bin))
 	setRecordedPort(t, database, second.ID, 8123)
@@ -133,7 +133,7 @@ func TestStartNamesTheLocafyApplicationHoldingThePort(t *testing.T) {
 		{Port: 8123, PID: 777, Process: "node"},
 	}, func(pid int, root int) bool { return pid == 777 })
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(holder.ID); err != nil {
 		t.Fatalf("start the port holder: %v", err)
 	}

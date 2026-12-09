@@ -102,12 +102,12 @@ func TestProjectStartBringsServicesUpBeforeApplications(t *testing.T) {
 	project := newProject(t, database)
 
 	instance := projectService(t, database, project, "PostgreSQL", 5501)
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	app := projectApplication(t, database, project, "api", live)
 
 	order := &sequence{}
 	fake := newFakeServices(database, order)
-	supervisor := NewSupervisor(database, func(name string, data any) {
+	supervisor := newTestSupervisor(t, database, func(name string, data any) {
 		if name != EventState {
 			return
 		}
@@ -154,12 +154,12 @@ func TestProjectStartReportsAFailedServiceAndStillStartsApplications(t *testing.
 	project := newProject(t, database)
 
 	instance := projectService(t, database, project, "PostgreSQL", 5502)
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	projectApplication(t, database, project, "api", live)
 
 	fake := newFakeServices(database, &sequence{})
 	fake.fail[instance.ID] = errors.New("PostgreSQL is not installed on this machine")
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	supervisor.services = fake
 	t.Cleanup(supervisor.StopAll)
 
@@ -184,12 +184,12 @@ func TestProjectStopStopsApplicationsBeforeServices(t *testing.T) {
 	project := newProject(t, database)
 
 	instance := projectService(t, database, project, "PostgreSQL", 5503)
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	projectApplication(t, database, project, "api", live)
 
 	order := &sequence{}
 	fake := newFakeServices(database, order)
-	supervisor := NewSupervisor(database, func(name string, data any) {
+	supervisor := newTestSupervisor(t, database, func(name string, data any) {
 		if name != EventState {
 			return
 		}
@@ -226,10 +226,10 @@ func TestProjectStateCountsAServiceThatIsDown(t *testing.T) {
 	project := newProject(t, database)
 
 	instance := projectService(t, database, project, "PostgreSQL", 5504)
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	app := projectApplication(t, database, project, "api", live)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	t.Cleanup(supervisor.StopAll)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatal(err)
@@ -261,7 +261,7 @@ func TestProjectStatesCoverAProjectWithOnlyServices(t *testing.T) {
 	project := newProject(t, database)
 	instance := projectService(t, database, project, "PostgreSQL", 5505)
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := database.Exec(`UPDATE services SET status = ? WHERE id = ?`, services.StatusRunning, instance.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -281,12 +281,12 @@ func TestProjectRestartCyclesTheApplicationsAndLeavesTheServiceRunning(t *testin
 	project := newProject(t, database)
 
 	instance := projectService(t, database, project, "PostgreSQL", 5506)
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	projectApplication(t, database, project, "api", live)
 
 	order := &sequence{}
 	fake := newFakeServices(database, order)
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	supervisor.services = fake
 	t.Cleanup(supervisor.StopAll)
 
@@ -349,11 +349,11 @@ func TestProjectRestartLeavesAStoppedServiceStopped(t *testing.T) {
 	project := newProject(t, database)
 
 	instance := projectService(t, database, project, "PostgreSQL", 5507)
-	live := quoteCommand(script(t, t.TempDir(), "live", 0, true))
+	live := quoteCommand(script(t, scriptDir(t), "live", 0, true))
 	projectApplication(t, database, project, "api", live)
 
 	fake := newFakeServices(database, &sequence{})
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	supervisor.services = fake
 	t.Cleanup(supervisor.StopAll)
 

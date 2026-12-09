@@ -40,14 +40,14 @@ func waitForHealth(t *testing.T, database *sql.DB, id string, want string) Appli
 func runningApplicationWithPort(t *testing.T, database *sql.DB, port int) (Application, *Supervisor, *recorder) {
 	t.Helper()
 
-	bin := script(t, t.TempDir(), "server", 0, true)
+	bin := script(t, scriptDir(t), "server", 0, true)
 	app, _ := applicationWithCommand(t, database, quoteCommand(bin))
 
 	fakePorts(t, []listener{{Port: port, PID: 4242, Process: "node"}},
 		func(pid int, root int) bool { return pid == 4242 && root > 0 })
 
 	events := &recorder{}
-	supervisor := NewSupervisor(database, events.emit)
+	supervisor := newTestSupervisor(t, database, events.emit)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestHealthStaysUnknownWithoutAPort(t *testing.T) {
 		return nil
 	})
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	supervisor.scanRuntime(app.ID, &run{done: make(chan struct{})}, 1)
 
 	unknown, err := Get(database, app.ID)

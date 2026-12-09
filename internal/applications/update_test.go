@@ -75,10 +75,10 @@ func TestUpdateRefusesADirectoryAnotherApplicationUses(t *testing.T) {
 
 func TestUpdateRefusesARunningApplication(t *testing.T) {
 	database := openDatabase(t)
-	bin := script(t, t.TempDir(), "server", 0, true)
+	bin := script(t, scriptDir(t), "server", 0, true)
 	app, _ := applicationWithCommand(t, database, quoteCommand(bin))
 
-	supervisor := NewSupervisor(database, nil)
+	supervisor := newTestSupervisor(t, database, nil)
 	if _, err := supervisor.Start(app.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}

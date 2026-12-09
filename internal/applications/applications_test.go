@@ -30,7 +30,7 @@ func openDatabase(t *testing.T) *sql.DB {
 func newProject(t *testing.T, database *sql.DB) projects.Project {
 	t.Helper()
 
-	project, err := projects.Create(database, t.TempDir(), "Demo project")
+	project, err := projects.Create(database, testDir(t), "Demo project")
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
