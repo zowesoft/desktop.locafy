@@ -103,6 +103,36 @@ func TestRecentForKeepsOneResource(t *testing.T) {
 	}
 }
 
+// Every entry names who asked for it, so a script's mutation is not read as the
+// window's. An actor the schema would reject is recorded as the window.
+func TestLogAsRecordsTheActor(t *testing.T) {
+	database := openMigrated(t)
+
+	if err := LogAs(database, ActorCLI, ScopeProject, "p1", "Project created", "Demo"); err != nil {
+		t.Fatalf("log cli entry: %v", err)
+	}
+	if err := Log(database, ScopeMachine, "", "Engine started", ""); err != nil {
+		t.Fatalf("log window entry: %v", err)
+	}
+	if err := LogAs(database, Actor("robot"), ScopeMachine, "", "tick", ""); err != nil {
+		t.Fatalf("log with an unknown actor: %v", err)
+	}
+
+	entries, err := Recent(database, 10)
+	if err != nil {
+		t.Fatalf("recent: %v", err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("entries = %d, want 3", len(entries))
+	}
+	if entries[0].Actor != ActorUser || entries[1].Actor != ActorUser {
+		t.Fatalf("actors = %q and %q, want the window for both", entries[0].Actor, entries[1].Actor)
+	}
+	if entries[2].Actor != ActorCLI {
+		t.Fatalf("actor = %q, want %q", entries[2].Actor, ActorCLI)
+	}
+}
+
 func TestInvalidScopeRejected(t *testing.T) {
 	database := openMigrated(t)
 

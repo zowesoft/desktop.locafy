@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/settings"
 )
@@ -35,11 +36,17 @@ func (s *Service) List() ([]Project, error) {
 // preference when the operator has chosen one, the platform default
 // otherwise.
 func (s *Service) Create(name string) (Project, error) {
+	return s.CreateAs(activity.ActorUser, name)
+}
+
+// CreateAs is Create with the actor that asked for it recorded on the activity
+// entry, so a project made by the CLI is not attributed to the window.
+func (s *Service) CreateAs(actor activity.Actor, name string) (Project, error) {
 	dir, err := s.workspaceDir()
 	if err != nil {
 		return Project{}, fmt.Errorf("resolve projects directory: %w", err)
 	}
-	return Create(s.database, dir, name)
+	return CreateAs(s.database, dir, name, actor)
 }
 
 // WorkspaceDir returns where new managed projects are created.
@@ -83,7 +90,13 @@ func (s *Service) workspaceDir() (string, error) {
 
 // Link registers an existing directory anywhere on the machine.
 func (s *Service) Link(rootPath string) (Project, error) {
-	return Link(s.database, strings.TrimSpace(rootPath))
+	return s.LinkAs(activity.ActorUser, rootPath)
+}
+
+// LinkAs is Link with the actor that asked for it recorded on the activity
+// entry.
+func (s *Service) LinkAs(actor activity.Actor, rootPath string) (Project, error) {
+	return LinkAs(s.database, strings.TrimSpace(rootPath), actor)
 }
 
 // ScanFolder reports a folder for import: the folder itself with its own

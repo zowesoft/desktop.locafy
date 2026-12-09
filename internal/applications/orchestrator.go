@@ -202,6 +202,13 @@ func (s *Supervisor) stopApplications(projectID string, report *ProjectReport) e
 // StartProject starts the project's applications in dependency order and
 // records the run at project scope. Only one orchestration runs per project.
 func (s *Supervisor) StartProject(projectID string) (*ProjectReport, error) {
+	return s.StartProjectAs(activity.ActorUser, projectID)
+}
+
+// StartProjectAs is StartProject with the actor that asked for it recorded on
+// the activity entry, so a project started by the CLI is not attributed to the
+// window.
+func (s *Supervisor) StartProjectAs(actor activity.Actor, projectID string) (*ProjectReport, error) {
 	release, err := s.claimProject(projectID, "starting")
 	if err != nil {
 		return nil, err
@@ -209,12 +216,18 @@ func (s *Supervisor) StartProject(projectID string) (*ProjectReport, error) {
 	defer release()
 
 	report, err := s.startProject(projectID)
-	s.recordRun(projectID, "Project started", report, err)
+	s.recordRun(actor, projectID, "Project started", report, err)
 	return report, err
 }
 
 // StopProject stops the project's applications in reverse dependency order.
 func (s *Supervisor) StopProject(projectID string) (*ProjectReport, error) {
+	return s.StopProjectAs(activity.ActorUser, projectID)
+}
+
+// StopProjectAs is StopProject with the actor that asked for it recorded on the
+// activity entry.
+func (s *Supervisor) StopProjectAs(actor activity.Actor, projectID string) (*ProjectReport, error) {
 	release, err := s.claimProject(projectID, "stopping")
 	if err != nil {
 		return nil, err
@@ -222,7 +235,7 @@ func (s *Supervisor) StopProject(projectID string) (*ProjectReport, error) {
 	defer release()
 
 	report, err := s.stopProject(projectID)
-	s.recordRun(projectID, "Project stopped", report, err)
+	s.recordRun(actor, projectID, "Project stopped", report, err)
 	return report, err
 }
 
@@ -230,6 +243,12 @@ func (s *Supervisor) StopProject(projectID string) (*ProjectReport, error) {
 // alone: a restart is a reload of the code the operator is working on, not a
 // reason to bounce a database that is holding their data.
 func (s *Supervisor) RestartProject(projectID string) (*ProjectReport, error) {
+	return s.RestartProjectAs(activity.ActorUser, projectID)
+}
+
+// RestartProjectAs is RestartProject with the actor that asked for it recorded
+// on the activity entry.
+func (s *Supervisor) RestartProjectAs(actor activity.Actor, projectID string) (*ProjectReport, error) {
 	release, err := s.claimProject(projectID, "restarting")
 	if err != nil {
 		return nil, err
@@ -237,7 +256,7 @@ func (s *Supervisor) RestartProject(projectID string) (*ProjectReport, error) {
 	defer release()
 
 	report, err := s.restartProject(projectID)
-	s.recordRun(projectID, "Project restarted", report, err)
+	s.recordRun(actor, projectID, "Project restarted", report, err)
 	return report, err
 }
 
@@ -288,7 +307,7 @@ func (s *Supervisor) claimProject(projectID string, phase string) (func(), error
 
 // recordRun writes the activity entry for an orchestration run: the summary
 // reaches the bell, the per-application detail lives on the records.
-func (s *Supervisor) recordRun(projectID string, action string, report *ProjectReport, err error) {
+func (s *Supervisor) recordRun(actor activity.Actor, projectID string, action string, report *ProjectReport, err error) {
 	detail := ""
 	if err != nil {
 		detail = err.Error()
@@ -298,7 +317,7 @@ func (s *Supervisor) recordRun(projectID string, action string, report *ProjectR
 	if detail == "" {
 		detail = "nothing to run"
 	}
-	_ = activity.Log(s.database, activity.ScopeProject, projectID, action, detail)
+	_ = activity.LogAs(s.database, actor, activity.ScopeProject, projectID, action, detail)
 }
 
 // summary words the report for an activity entry. A stop is worded before a

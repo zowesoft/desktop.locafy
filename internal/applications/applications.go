@@ -152,6 +152,12 @@ func Get(database *sql.DB, id string) (Application, error) {
 // inside the project root, so a record can never point at files Locafy should
 // not manage.
 func Create(database *sql.DB, projectID string, input CreateInput) (Application, error) {
+	return CreateAs(database, projectID, input, activity.ActorUser)
+}
+
+// CreateAs is Create with the actor that asked for it recorded on the activity
+// entry, so an application added by the CLI is not attributed to the window.
+func CreateAs(database *sql.DB, projectID string, input CreateInput, actor activity.Actor) (Application, error) {
 	project, err := projects.Get(database, projectID)
 	if err != nil {
 		return Application{}, err
@@ -199,7 +205,7 @@ func Create(database *sql.DB, projectID string, input CreateInput) (Application,
 		}
 		return Application{}, fmt.Errorf("create application %q: %w", name, err)
 	}
-	if err := activity.Log(database, activity.ScopeProject, projectID, "Application added", name); err != nil {
+	if err := activity.LogAs(database, actor, activity.ScopeProject, projectID, "Application added", name); err != nil {
 		return Application{}, err
 	}
 	return Get(database, id)

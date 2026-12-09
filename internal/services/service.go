@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"locafy.dev/desktop/internal/activity"
 )
 
 // Service exposes service instances over the application binding layer. Storage
@@ -70,17 +72,59 @@ func (s *Service) Create(projectID string, input CreateInput) (Instance, error) 
 
 // Start initialises, if needed, and runs the instance's engine.
 func (s *Service) Start(id string) (Instance, error) {
-	return s.supervisor.Start(id)
+	return s.StartAs(activity.ActorUser, id)
+}
+
+// StartAs is Start with the actor that asked for it recorded on the activity
+// entry.
+func (s *Service) StartAs(actor activity.Actor, id string) (Instance, error) {
+	instance, err := s.supervisor.Start(id)
+	if err != nil {
+		return instance, err
+	}
+	s.record(actor, instance, "Service started")
+	return instance, nil
 }
 
 // Stop shuts the instance down, preferring the engine's own stop command.
 func (s *Service) Stop(id string) error {
-	return s.supervisor.Stop(id)
+	return s.StopAs(activity.ActorUser, id)
+}
+
+// StopAs is Stop with the actor that asked for it recorded on the activity
+// entry.
+func (s *Service) StopAs(actor activity.Actor, id string) error {
+	if err := s.supervisor.Stop(id); err != nil {
+		return err
+	}
+	// A removal stops the instance before it deletes the record, so the record
+	// can already be gone; there is then nothing to attribute the stop to.
+	if instance, err := Get(s.database, id); err == nil {
+		s.record(actor, instance, "Service stopped")
+	}
+	return nil
 }
 
 // Restart stops and starts the same instance, keeping its data and port.
 func (s *Service) Restart(id string) (Instance, error) {
-	return s.supervisor.Restart(id)
+	return s.RestartAs(activity.ActorUser, id)
+}
+
+// RestartAs is Restart with the actor that asked for it recorded on the
+// activity entry.
+func (s *Service) RestartAs(actor activity.Actor, id string) (Instance, error) {
+	instance, err := s.supervisor.Restart(id)
+	if err != nil {
+		return instance, err
+	}
+	s.record(actor, instance, "Service restarted")
+	return instance, nil
+}
+
+// record writes one lifecycle line. It is history, so a failed write does not
+// undo a start or a stop that already happened.
+func (s *Service) record(actor activity.Actor, instance Instance, action string) {
+	_ = activity.LogAs(s.database, actor, activity.ScopeProject, instance.ProjectID, action, instance.Name)
 }
 
 // Remove stops the instance and deletes the record, keeping its data directory.

@@ -14,6 +14,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as activity$0 from "../activity/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
@@ -69,10 +73,26 @@ export function Restart(id: string): $CancellablePromise<$models.Instance> {
 }
 
 /**
+ * RestartAs is Restart with the actor that asked for it recorded on the
+ * activity entry.
+ */
+export function RestartAs(actor: activity$0.Actor, id: string): $CancellablePromise<$models.Instance> {
+    return $Call.ByID(1542417118, actor, id);
+}
+
+/**
  * Start initialises, if needed, and runs the instance's engine.
  */
 export function Start(id: string): $CancellablePromise<$models.Instance> {
     return $Call.ByID(1721922313, id);
+}
+
+/**
+ * StartAs is Start with the actor that asked for it recorded on the activity
+ * entry.
+ */
+export function StartAs(actor: activity$0.Actor, id: string): $CancellablePromise<$models.Instance> {
+    return $Call.ByID(3978383793, actor, id);
 }
 
 /**
@@ -88,4 +108,12 @@ export function Stop(id: string): $CancellablePromise<void> {
  */
 export function StopAll(): $CancellablePromise<void> {
     return $Call.ByID(620184054);
+}
+
+/**
+ * StopAs is Stop with the actor that asked for it recorded on the activity
+ * entry.
+ */
+export function StopAs(actor: activity$0.Actor, id: string): $CancellablePromise<void> {
+    return $Call.ByID(975329519, actor, id);
 }

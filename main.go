@@ -207,7 +207,10 @@ func run() error {
 		Applications: appsService,
 		Services:     servicesService,
 		Logs:         logsService,
-		StartedAt:    startedAt,
+		// A mutation made through this listener came from a user of the API
+		// (the CLI or MCP), not from the window's buttons.
+		Actor:     activity.ActorCLI,
+		StartedAt: startedAt,
 	})
 	if apiErr != nil {
 		slog.Warn("local api did not start", "error", apiErr)

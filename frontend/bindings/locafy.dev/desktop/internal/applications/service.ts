@@ -14,6 +14,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as activity$0 from "../activity/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
@@ -21,6 +25,14 @@ import * as $models from "./models.js";
  */
 export function Create(projectID: string, input: $models.CreateInput): $CancellablePromise<$models.Application> {
     return $Call.ByID(871206622, projectID, input);
+}
+
+/**
+ * CreateAs is Create with the actor that asked for it recorded on the activity
+ * entry.
+ */
+export function CreateAs(actor: activity$0.Actor, projectID: string, input: $models.CreateInput): $CancellablePromise<$models.Application> {
+    return $Call.ByID(715468186, actor, projectID, input);
 }
 
 /**
@@ -82,10 +94,26 @@ export function Restart(id: string): $CancellablePromise<$models.Application> {
 }
 
 /**
+ * RestartAs is Restart with the actor that asked for it recorded on the
+ * activity entry.
+ */
+export function RestartAs(actor: activity$0.Actor, id: string): $CancellablePromise<$models.Application> {
+    return $Call.ByID(959873573, actor, id);
+}
+
+/**
  * RestartProject stops a project and starts it again.
  */
 export function RestartProject(projectID: string): $CancellablePromise<$models.ProjectReport | null> {
     return $Call.ByID(1008169862, projectID);
+}
+
+/**
+ * RestartProjectAs is RestartProject with the actor that asked for it recorded
+ * on the activity entry.
+ */
+export function RestartProjectAs(actor: activity$0.Actor, projectID: string): $CancellablePromise<$models.ProjectReport | null> {
+    return $Call.ByID(895040258, actor, projectID);
 }
 
 /**
@@ -110,10 +138,26 @@ export function Start(id: string): $CancellablePromise<$models.Application> {
 }
 
 /**
+ * StartAs is Start with the actor that asked for it recorded on the activity
+ * entry.
+ */
+export function StartAs(actor: activity$0.Actor, id: string): $CancellablePromise<$models.Application> {
+    return $Call.ByID(477715502, actor, id);
+}
+
+/**
  * StartProject starts a project's applications in dependency order.
  */
 export function StartProject(projectID: string): $CancellablePromise<$models.ProjectReport | null> {
     return $Call.ByID(543192371, projectID);
+}
+
+/**
+ * StartProjectAs is StartProject with the actor that asked for it recorded on
+ * the activity entry.
+ */
+export function StartProjectAs(actor: activity$0.Actor, projectID: string): $CancellablePromise<$models.ProjectReport | null> {
+    return $Call.ByID(2775305695, actor, projectID);
 }
 
 /**
@@ -132,10 +176,26 @@ export function StopAll(): $CancellablePromise<void> {
 }
 
 /**
+ * StopAs is Stop with the actor that asked for it recorded on the activity
+ * entry.
+ */
+export function StopAs(actor: activity$0.Actor, id: string): $CancellablePromise<void> {
+    return $Call.ByID(3048232942, actor, id);
+}
+
+/**
  * StopProject stops a project's applications in reverse dependency order.
  */
 export function StopProject(projectID: string): $CancellablePromise<$models.ProjectReport | null> {
     return $Call.ByID(2633146611, projectID);
+}
+
+/**
+ * StopProjectAs is StopProject with the actor that asked for it recorded on the
+ * activity entry.
+ */
+export function StopProjectAs(actor: activity$0.Actor, projectID: string): $CancellablePromise<$models.ProjectReport | null> {
+    return $Call.ByID(3162297503, actor, projectID);
 }
 
 /**

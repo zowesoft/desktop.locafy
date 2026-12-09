@@ -44,10 +44,26 @@ export function Create(name: string): $CancellablePromise<$models.Project> {
 }
 
 /**
+ * CreateAs is Create with the actor that asked for it recorded on the activity
+ * entry, so a project made by the CLI is not attributed to the window.
+ */
+export function CreateAs(actor: activity$0.Actor, name: string): $CancellablePromise<$models.Project> {
+    return $Call.ByID(1042402521, actor, name);
+}
+
+/**
  * Link registers an existing directory anywhere on the machine.
  */
 export function Link(rootPath: string): $CancellablePromise<$models.Project> {
     return $Call.ByID(432379253, rootPath);
+}
+
+/**
+ * LinkAs is Link with the actor that asked for it recorded on the activity
+ * entry.
+ */
+export function LinkAs(actor: activity$0.Actor, rootPath: string): $CancellablePromise<$models.Project> {
+    return $Call.ByID(1888269181, actor, rootPath);
 }
 
 /**

@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/logs"
 	"locafy.dev/desktop/internal/projects"
 	"locafy.dev/desktop/internal/services"
+	"locafy.dev/desktop/internal/settings"
 )
 
 type fakeProjects struct {
@@ -28,11 +30,11 @@ type fakeProjects struct {
 }
 
 func (f *fakeProjects) List() ([]projects.Project, error) { return f.list, f.err }
-func (f *fakeProjects) Create(name string) (projects.Project, error) {
+func (f *fakeProjects) CreateAs(_ activity.Actor, name string) (projects.Project, error) {
 	f.created = name
 	return projects.Project{ID: "p9", Name: name, Kind: projects.KindManaged, RootPath: "/tmp/p9"}, nil
 }
-func (f *fakeProjects) Link(rootPath string) (projects.Project, error) {
+func (f *fakeProjects) LinkAs(_ activity.Actor, rootPath string) (projects.Project, error) {
 	f.linked = rootPath
 	return projects.Project{ID: "p8", Name: "site", Kind: projects.KindLinked, RootPath: rootPath}, nil
 }
@@ -47,33 +49,33 @@ type fakeApplications struct {
 }
 
 func (f *fakeApplications) List(string) ([]applications.Application, error) { return nil, nil }
-func (f *fakeApplications) Create(projectID string, input applications.CreateInput) (applications.Application, error) {
+func (f *fakeApplications) CreateAs(_ activity.Actor, projectID string, input applications.CreateInput) (applications.Application, error) {
 	f.projected = projectID
 	f.createInput = input
 	return applications.Application{ID: "a9", ProjectID: projectID, Name: input.Name, Directory: input.Directory}, nil
 }
-func (f *fakeApplications) Start(id string) (applications.Application, error) {
+func (f *fakeApplications) StartAs(_ activity.Actor, id string) (applications.Application, error) {
 	f.started = id
 	return applications.Application{ID: id, Name: "web", Status: "running"}, nil
 }
-func (f *fakeApplications) Stop(id string) error { f.started = id; return nil }
-func (f *fakeApplications) Restart(id string) (applications.Application, error) {
+func (f *fakeApplications) StopAs(_ activity.Actor, id string) error { f.started = id; return nil }
+func (f *fakeApplications) RestartAs(_ activity.Actor, id string) (applications.Application, error) {
 	f.entered = id
 	return applications.Application{ID: id, Name: "web", Status: "running"}, nil
 }
-func (f *fakeApplications) StartProject(string) (*applications.ProjectReport, error) {
+func (f *fakeApplications) StartProjectAs(activity.Actor, string) (*applications.ProjectReport, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.report, nil
 }
-func (f *fakeApplications) StopProject(string) (*applications.ProjectReport, error) {
+func (f *fakeApplications) StopProjectAs(activity.Actor, string) (*applications.ProjectReport, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.report, nil
 }
-func (f *fakeApplications) RestartProject(string) (*applications.ProjectReport, error) {
+func (f *fakeApplications) RestartProjectAs(activity.Actor, string) (*applications.ProjectReport, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -86,12 +88,12 @@ type fakeServices struct {
 }
 
 func (f *fakeServices) List(string) ([]services.Instance, error) { return nil, nil }
-func (f *fakeServices) Start(id string) (services.Instance, error) {
+func (f *fakeServices) StartAs(_ activity.Actor, id string) (services.Instance, error) {
 	f.started = id
 	return services.Instance{ID: id, Name: "db", Status: "running"}, nil
 }
-func (f *fakeServices) Stop(id string) error { f.started = id; return nil }
-func (f *fakeServices) Restart(id string) (services.Instance, error) {
+func (f *fakeServices) StopAs(_ activity.Actor, id string) error { f.started = id; return nil }
+func (f *fakeServices) RestartAs(_ activity.Actor, id string) (services.Instance, error) {
 	f.entered = id
 	return services.Instance{ID: id, Name: "db", Status: "running"}, nil
 }
@@ -383,13 +385,46 @@ func TestARefusedCreateIsAConflict(t *testing.T) {
 	}
 }
 
+// A mutation made through this listener is the CLI's, and the activity entry
+// must say so: that is what the actor column exists for.
+func TestAMutationThroughTheAPIIsRecordedAsTheCLI(t *testing.T) {
+	database := testDatabase(t)
+	if err := settings.SetString(database, projects.WorkspaceRootKey, t.TempDir()); err != nil {
+		t.Fatalf("set workspace: %v", err)
+	}
+	deps := Dependencies{
+		Database:     database,
+		Projects:     projects.NewService(database),
+		Applications: &fakeApplications{},
+		Services:     &fakeServices{},
+		Logs:         &fakeLogs{},
+		StartedAt:    time.Now(),
+	}
+	handler := Handler(deps, "token")
+
+	recorder := requestBody(t, handler, http.MethodPost, "/v1/projects", "token", `{"name":"CLI Demo"}`)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+
+	var actor, action string
+	if err := database.QueryRow(`SELECT actor, action FROM activity_logs ORDER BY rowid DESC LIMIT 1`).Scan(&actor, &action); err != nil {
+		t.Fatalf("read the activity entry: %v", err)
+	}
+	if actor != string(activity.ActorCLI) || action != "Project created" {
+		t.Fatalf("entry = %q by %q, want Project created by cli", action, actor)
+	}
+}
+
 type failingProjects struct{ err error }
 
 func (f *failingProjects) List() ([]projects.Project, error) { return nil, nil }
-func (f *failingProjects) Create(string) (projects.Project, error) {
+func (f *failingProjects) CreateAs(activity.Actor, string) (projects.Project, error) {
 	return projects.Project{}, f.err
 }
-func (f *failingProjects) Link(string) (projects.Project, error) { return projects.Project{}, f.err }
+func (f *failingProjects) LinkAs(activity.Actor, string) (projects.Project, error) {
+	return projects.Project{}, f.err
+}
 
 // The discovery file is how a client finds the engine, so it must carry the
 // listener's real port, a fresh token, and vanish with the engine.

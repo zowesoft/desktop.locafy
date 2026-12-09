@@ -102,6 +102,12 @@ func projectRow(database *sql.DB, id string) (Project, error) {
 // the project name, plus its database record. No file is written into the
 // directory; settings stay in the database unless an override is requested.
 func Create(database *sql.DB, projectsDir string, name string) (Project, error) {
+	return CreateAs(database, projectsDir, name, activity.ActorUser)
+}
+
+// CreateAs is Create with the actor that asked for it recorded on the activity
+// entry.
+func CreateAs(database *sql.DB, projectsDir string, name string, actor activity.Actor) (Project, error) {
 	name, err := cleanName(name)
 	if err != nil {
 		return Project{}, err
@@ -115,7 +121,7 @@ func Create(database *sql.DB, projectsDir string, name string) (Project, error) 
 		return Project{}, err
 	}
 
-	project, err := RegisterManagedAt(database, name, root)
+	project, err := registerManagedAt(database, name, root, actor)
 	if err != nil {
 		// The directory exists only because this call created it.
 		_ = os.RemoveAll(root)
@@ -127,6 +133,10 @@ func Create(database *sql.DB, projectsDir string, name string) (Project, error) 
 // RegisterManagedAt records a managed project whose directory a framework
 // installer has already created, so the project exists only once its files do.
 func RegisterManagedAt(database *sql.DB, name string, root string) (Project, error) {
+	return registerManagedAt(database, name, root, activity.ActorUser)
+}
+
+func registerManagedAt(database *sql.DB, name string, root string, actor activity.Actor) (Project, error) {
 	name, err := cleanName(name)
 	if err != nil {
 		return Project{}, err
@@ -139,7 +149,7 @@ func RegisterManagedAt(database *sql.DB, name string, root string) (Project, err
 	if err != nil {
 		return Project{}, err
 	}
-	if err := activity.Log(database, activity.ScopeProject, project.ID, "Project created", project.Name); err != nil {
+	if err := activity.LogAs(database, actor, activity.ScopeProject, project.ID, "Project created", project.Name); err != nil {
 		return project, err
 	}
 	return project, nil
@@ -199,6 +209,12 @@ func WorkspaceDirectory(database *sql.DB) (string, error) {
 // Link registers an existing directory without taking ownership of its files.
 // Nothing is written into the directory.
 func Link(database *sql.DB, rootPath string) (Project, error) {
+	return LinkAs(database, rootPath, activity.ActorUser)
+}
+
+// LinkAs is Link with the actor that asked for it recorded on the activity
+// entry.
+func LinkAs(database *sql.DB, rootPath string, actor activity.Actor) (Project, error) {
 	root, err := resolveRoot(rootPath)
 	if err != nil {
 		return Project{}, err
@@ -221,7 +237,7 @@ func Link(database *sql.DB, rootPath string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	if err := activity.Log(database, activity.ScopeProject, project.ID, "Project linked", project.RootPath); err != nil {
+	if err := activity.LogAs(database, actor, activity.ScopeProject, project.ID, "Project linked", project.RootPath); err != nil {
 		return project, err
 	}
 	return project, nil

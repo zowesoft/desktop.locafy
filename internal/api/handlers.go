@@ -179,9 +179,9 @@ func (h *handlers) createProject(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch kind {
 	case projects.KindManaged:
-		project, err = h.deps.Projects.Create(input.Name)
+		project, err = h.deps.Projects.CreateAs(h.deps.Actor, input.Name)
 	case projects.KindLinked:
-		project, err = h.deps.Projects.Link(input.Path)
+		project, err = h.deps.Projects.LinkAs(h.deps.Actor, input.Path)
 	default:
 		h.invalid(w, errors.New("kind must be managed or linked"))
 		return
@@ -205,7 +205,7 @@ func (h *handlers) getProject(w http.ResponseWriter, r *http.Request) {
 // startProject brings a project's services up and then its applications, the
 // same call the window's Start button makes.
 func (h *handlers) startProject(w http.ResponseWriter, r *http.Request) {
-	report, err := h.deps.Applications.StartProject(r.PathValue("id"))
+	report, err := h.deps.Applications.StartProjectAs(h.deps.Actor, r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -214,7 +214,7 @@ func (h *handlers) startProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) stopProject(w http.ResponseWriter, r *http.Request) {
-	report, err := h.deps.Applications.StopProject(r.PathValue("id"))
+	report, err := h.deps.Applications.StopProjectAs(h.deps.Actor, r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -223,7 +223,7 @@ func (h *handlers) stopProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) restartProject(w http.ResponseWriter, r *http.Request) {
-	report, err := h.deps.Applications.RestartProject(r.PathValue("id"))
+	report, err := h.deps.Applications.RestartProjectAs(h.deps.Actor, r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -286,7 +286,7 @@ func (h *handlers) createApplication(w http.ResponseWriter, r *http.Request) {
 		h.invalid(w, err)
 		return
 	}
-	application, err := h.deps.Applications.Create(r.PathValue("id"), applications.CreateInput{
+	application, err := h.deps.Applications.CreateAs(h.deps.Actor, r.PathValue("id"), applications.CreateInput{
 		Name:         input.Name,
 		Directory:    input.Directory,
 		Language:     input.Language,
@@ -315,7 +315,7 @@ func (h *handlers) listServices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) startApplication(w http.ResponseWriter, r *http.Request) {
-	application, err := h.deps.Applications.Start(r.PathValue("id"))
+	application, err := h.deps.Applications.StartAs(h.deps.Actor, r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -324,7 +324,7 @@ func (h *handlers) startApplication(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) stopApplication(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Applications.Stop(r.PathValue("id")); err != nil {
+	if err := h.deps.Applications.StopAs(h.deps.Actor, r.PathValue("id")); err != nil {
 		h.failed(w, err)
 		return
 	}
@@ -332,7 +332,7 @@ func (h *handlers) stopApplication(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) restartApplication(w http.ResponseWriter, r *http.Request) {
-	application, err := h.deps.Applications.Restart(r.PathValue("id"))
+	application, err := h.deps.Applications.RestartAs(h.deps.Actor, r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -341,7 +341,7 @@ func (h *handlers) restartApplication(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) startService(w http.ResponseWriter, r *http.Request) {
-	instance, err := h.deps.Services.Start(r.PathValue("id"))
+	instance, err := h.deps.Services.StartAs(h.deps.Actor, r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -350,7 +350,7 @@ func (h *handlers) startService(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) stopService(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Services.Stop(r.PathValue("id")); err != nil {
+	if err := h.deps.Services.StopAs(h.deps.Actor, r.PathValue("id")); err != nil {
 		h.failed(w, err)
 		return
 	}
@@ -358,7 +358,7 @@ func (h *handlers) stopService(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) restartService(w http.ResponseWriter, r *http.Request) {
-	instance, err := h.deps.Services.Restart(r.PathValue("id"))
+	instance, err := h.deps.Services.RestartAs(h.deps.Actor, r.PathValue("id"))
 	if err != nil {
 		h.failed(w, err)
 		return

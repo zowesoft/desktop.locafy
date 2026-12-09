@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/applications"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/logs"
@@ -79,33 +80,34 @@ func ReadDiscovery() (Discovery, error) {
 }
 
 // Projects lists and creates project records. The projects service implements
-// it.
+// it; the writes name the actor, so a mutation made through this API is
+// recorded against its caller rather than the window.
 type Projects interface {
 	List() ([]projects.Project, error)
-	Create(name string) (projects.Project, error)
-	Link(rootPath string) (projects.Project, error)
+	CreateAs(actor activity.Actor, name string) (projects.Project, error)
+	LinkAs(actor activity.Actor, rootPath string) (projects.Project, error)
 }
 
 // Applications lists applications and drives their lifecycle. The applications
 // service implements it.
 type Applications interface {
 	List(projectID string) ([]applications.Application, error)
-	Create(projectID string, input applications.CreateInput) (applications.Application, error)
-	Start(id string) (applications.Application, error)
-	Stop(id string) error
-	Restart(id string) (applications.Application, error)
-	StartProject(projectID string) (*applications.ProjectReport, error)
-	StopProject(projectID string) (*applications.ProjectReport, error)
-	RestartProject(projectID string) (*applications.ProjectReport, error)
+	CreateAs(actor activity.Actor, projectID string, input applications.CreateInput) (applications.Application, error)
+	StartAs(actor activity.Actor, id string) (applications.Application, error)
+	StopAs(actor activity.Actor, id string) error
+	RestartAs(actor activity.Actor, id string) (applications.Application, error)
+	StartProjectAs(actor activity.Actor, projectID string) (*applications.ProjectReport, error)
+	StopProjectAs(actor activity.Actor, projectID string) (*applications.ProjectReport, error)
+	RestartProjectAs(actor activity.Actor, projectID string) (*applications.ProjectReport, error)
 }
 
 // Services lists service instances and drives their lifecycle. The services
 // service implements it.
 type Services interface {
 	List(projectID string) ([]services.Instance, error)
-	Start(id string) (services.Instance, error)
-	Stop(id string) error
-	Restart(id string) (services.Instance, error)
+	StartAs(actor activity.Actor, id string) (services.Instance, error)
+	StopAs(actor activity.Actor, id string) error
+	RestartAs(actor activity.Actor, id string) (services.Instance, error)
 }
 
 // Logs reads the captured output of the processes Locafy starts. The logs
@@ -121,7 +123,10 @@ type Dependencies struct {
 	Applications Applications
 	Services     Services
 	Logs         Logs
-	StartedAt    time.Time
+	// Actor is who asked for every mutation this listener serves. The API is
+	// the CLI's surface, so it defaults to ActorCLI.
+	Actor     activity.Actor
+	StartedAt time.Time
 }
 
 // Server is a running API listener with its discovery file.
@@ -137,6 +142,9 @@ type Server struct {
 func Start(deps Dependencies) (*Server, error) {
 	if deps.Database == nil || deps.Projects == nil || deps.Applications == nil || deps.Services == nil || deps.Logs == nil {
 		return nil, errors.New("the api needs its database and the services it calls")
+	}
+	if !deps.Actor.Known() {
+		deps.Actor = activity.ActorCLI
 	}
 
 	token, err := newToken()
@@ -200,6 +208,9 @@ func (s *Server) Close() error {
 // handler builds the routes. Exported as Handler so a test can serve them with
 // httptest and a token of its own.
 func Handler(deps Dependencies, token string) http.Handler {
+	if !deps.Actor.Known() {
+		deps.Actor = activity.ActorCLI
+	}
 	h := &handlers{deps: deps}
 	mux := http.NewServeMux()
 
