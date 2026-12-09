@@ -767,6 +767,46 @@ func TestTheActorHeaderNamesTheCallerOfOneRequest(t *testing.T) {
 	send("mcp", "MCP Header")
 }
 
+// Only the two clients that reach the engine through this socket may name
+// themselves. A claim of `user` or `cli` is ignored, so a script cannot hide
+// its work behind the window or pass itself off as the CLI.
+func TestOnlyMCPAndAssistantMayNameThemselves(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "token")
+
+	actorFor := func(header string) activity.Actor {
+		req := httptest.NewRequest(http.MethodPost, "/v1/scaffolds", strings.NewReader(`{"recipe":"laravel","name":"Demo"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer token")
+		if header != "" {
+			req.Header.Set("X-Locafy-Actor", header)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusAccepted {
+			t.Fatalf("header %q: status = %d, body = %s", header, recorder.Code, recorder.Body.String())
+		}
+		return made.scaffold.actor
+	}
+
+	for header, want := range map[string]activity.Actor{
+		"mcp":       activity.ActorMCP,
+		"assistant": activity.ActorAssistant,
+	} {
+		if got := actorFor(header); got != want {
+			t.Fatalf("header %q gave actor %q, want %q", header, got, want)
+		}
+	}
+
+	// The listener's own actor is cli, so a rejected header leaves the entry
+	// with the listener rather than with the claim.
+	for _, header := range []string{"user", "cli", "someone", ""} {
+		if got := actorFor(header); got != activity.ActorCLI {
+			t.Fatalf("header %q gave actor %q, want the listener's cli", header, got)
+		}
+	}
+}
+
 type failingProjects struct{ err error }
 
 func (f *failingProjects) List() ([]projects.Project, error) { return nil, nil }

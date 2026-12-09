@@ -278,13 +278,16 @@ func Handler(deps Dependencies, token string) http.Handler {
 // actorContextKey carries the actor a single request named.
 type actorContextKey struct{}
 
-// withActor lets one request say who asked, so an MCP server and the CLI can
-// share the engine without every mutation looking like the CLI's. The token is
-// the authorisation; the header only names the client.
+// withActor lets one request say who asked, so an MCP server and the in-app
+// assistant can share the engine without every mutation looking like the CLI's.
+// Only those two clients may name themselves: the window and the CLI are claims
+// a bearer token does not prove, so `user` and `cli` are ignored here and the
+// listener's own actor stands. The token is the authorisation; the header only
+// names a client that reaches the engine through this socket.
 func withActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		named := activity.Actor(strings.TrimSpace(r.Header.Get("X-Locafy-Actor")))
-		if named.Known() {
+		if named == activity.ActorMCP || named == activity.ActorAssistant {
 			r = r.WithContext(context.WithValue(r.Context(), actorContextKey{}, named))
 		}
 		next.ServeHTTP(w, r)
