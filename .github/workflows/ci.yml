@@ -88,6 +88,16 @@ jobs:
           -run 'TestStart|TestStop|TestSupervise|TestFailingProcess|TestProjectStop|TestProjectStart|TestProjectRestart'
           ./internal/applications
 
+      # The local-network tests bind loopback listeners and complete a TLS
+      # handshake against Locafy's own authority, on ephemeral ports. Naming
+      # them here is what makes the per-platform evidence readable in this run's
+      # log (DESK-NET-001).
+      - name: Test the local proxy by name
+        run: >
+          go test -v -count=1
+          -run 'TestProxy|TestAssign|TestNormalize|TestDomainChanges|TestCertificateEnvironment'
+          ./internal/network
+
       # The full application build: production frontend bundle plus the Go
       # binary, exactly as a local build produces it.
       - name: Build the application
