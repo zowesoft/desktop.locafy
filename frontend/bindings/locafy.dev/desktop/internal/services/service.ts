@@ -59,6 +59,14 @@ export function Output(id: string): $CancellablePromise<string[] | null> {
 }
 
 /**
+ * Processes lists the service engines of one project that are running now. An
+ * instance that is not running holds no process, so it is not listed.
+ */
+export function Processes(projectID: string): $CancellablePromise<$models.Process[] | null> {
+    return $Call.ByID(4167255108, projectID);
+}
+
+/**
  * Remove stops the instance and deletes the record, keeping its data directory.
  */
 export function Remove(id: string): $CancellablePromise<$models.Removal> {

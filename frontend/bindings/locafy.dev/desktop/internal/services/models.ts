@@ -58,6 +58,26 @@ export interface Instance {
 }
 
 /**
+ * Process is one engine process Locafy started for a project and still
+ * supervises. Its fields match the applications package's row so the interface
+ * can show both in one table; a service engine is not sampled for CPU and
+ * memory, so Measured stays false and the columns read as unknown.
+ */
+export interface Process {
+    "ID": string;
+    "Name": string;
+    "Kind": string;
+    "Status": string;
+    "PID": number;
+    "Port": number;
+    "StartedAt": string;
+    "Health": string;
+    "CPUPercent": number;
+    "MemoryBytes": number;
+    "Measured": boolean;
+}
+
+/**
  * Removal reports what removing an instance left behind.
  */
 export interface Removal {

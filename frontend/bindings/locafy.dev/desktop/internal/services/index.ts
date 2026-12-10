@@ -10,6 +10,7 @@ export type {
     Connection,
     CreateInput,
     Instance,
+    Process,
     Removal,
     Template
 } from "./models.js";

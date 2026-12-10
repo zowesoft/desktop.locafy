@@ -72,6 +72,14 @@ export function Output(id: string): $CancellablePromise<string[] | null> {
 }
 
 /**
+ * Processes lists the applications of one project that are running now. A
+ * stopped record owns no process, so it is not listed.
+ */
+export function Processes(projectID: string): $CancellablePromise<$models.Process[] | null> {
+    return $Call.ByID(1665752255, projectID);
+}
+
+/**
  * ProjectUsage sums the CPU and memory the project's managed trees use now.
  */
 export function ProjectUsage(projectID: string): $CancellablePromise<$models.ProjectUsage | null> {

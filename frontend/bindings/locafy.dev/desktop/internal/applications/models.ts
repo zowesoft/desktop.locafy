@@ -93,6 +93,30 @@ export interface Detection {
 }
 
 /**
+ * Process is one process Locafy started for a project and still supervises.
+ * Kind separates an application's process from a service engine's, so the two
+ * lists merge into one table without either package knowing the other.
+ */
+export interface Process {
+    "ID": string;
+    "Name": string;
+    "Kind": string;
+    "Status": string;
+    "PID": number;
+    "Port": number;
+    "StartedAt": string;
+    "Health": string;
+    "CPUPercent": number;
+    "MemoryBytes": number;
+
+    /**
+     * Measured separates a real zero reading from a process nothing has
+     * sampled yet, so the interface can show a dash instead of a false 0%.
+     */
+    "Measured": boolean;
+}
+
+/**
  * ProjectReport summarises one orchestration run, application by application.
  */
 export interface ProjectReport {

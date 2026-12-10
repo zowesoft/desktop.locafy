@@ -10,6 +10,7 @@ export type {
     Application,
     CreateInput,
     Detection,
+    Process,
     ProjectReport,
     ProjectUsage,
     UpdateInput

@@ -9,7 +9,6 @@ import { useOutletContext } from "react-router-dom";
 import {
   AlertTriangle,
   Info,
-  Layers,
   Pencil,
   Plus,
   Trash2,
@@ -22,6 +21,7 @@ import { LiveLogs } from "@/components/live-logs";
 import { TerminalView } from "@/components/terminal-view";
 import { ProjectServices } from "@/components/project-services";
 import { ProjectDomains } from "@/components/project-domains";
+import { ProjectProcesses } from "@/components/project-processes";
 import type { Project } from "../../bindings/locafy.dev/desktop/internal/projects/models";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -509,6 +509,7 @@ export function ProjectTerminalTab() {
 // ─── Processes tab ────────────────────────────────────────────────────────────
 
 export function ProjectProcessesTab() {
+  const project = useOutletContext<Project>();
   return (
     <SectionWrap>
       <div>
@@ -519,16 +520,7 @@ export function ProjectProcessesTab() {
         </p>
       </div>
 
-      <div className="rounded-lg border border-dashed border-border py-16 text-center">
-        <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-full bg-muted">
-          <Layers className="size-5 text-muted-foreground/60" />
-        </div>
-        <p className="text-sm font-medium">Process supervision coming later</p>
-        <p className="mt-1 max-w-xs mx-auto text-xs text-muted-foreground">
-          Per-process CPU, memory and status monitoring arrives with application lifecycle (Phase
-          3). For now, check the Logs tab for application output.
-        </p>
-      </div>
+      <ProjectProcesses projectID={project.ID} />
     </SectionWrap>
   );
 }
