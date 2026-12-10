@@ -1,0 +1,363 @@
+// Package assistant runs the in-app assistant: it builds one prompt into the
+// chosen provider's streaming request, forwards the answer as it arrives, keeps
+// the owner's key in the operating system's protected store, and counts requests
+// against a daily limit. ADR-0027 records the decisions.
+package assistant
+
+import (
+	"bufio"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"locafy.dev/desktop/internal/credentials"
+	"locafy.dev/desktop/internal/settings"
+)
+
+// Settings keys. They live in the settings table, never the secret.
+const (
+	keyProvider   = "assistant.provider"
+	keyModel      = "assistant.model"
+	keyBaseURL    = "assistant.base_url"
+	keyDailyLimit = "assistant.daily_limit"
+)
+
+// EventDelta carries one piece of a streamed answer.
+const EventDelta = "assistant:delta"
+
+// ErrNoKey means no key is stored for the chosen provider.
+var ErrNoKey = errors.New("no key is stored for this provider")
+
+// ErrNoModel means the settings name no model.
+var ErrNoModel = errors.New("choose a model for the assistant")
+
+// Settings is what the assistant needs to run. It never carries the key: only
+// whether one is stored, so the window cannot read the secret.
+type Settings struct {
+	Provider   string
+	Model      string
+	BaseURL    string
+	DailyLimit int
+	KeyStored  bool
+	UsedToday  int
+}
+
+// LimitError reports that today's requests are used up.
+type LimitError struct {
+	Limit int
+}
+
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("the assistant has used its %d requests for today; it starts again after local midnight", e.Limit)
+}
+
+// Answer is one completed reply.
+type Answer struct {
+	Text     string
+	Provider string
+	Model    string
+}
+
+// Service owns the assistant's settings, key, usage count and provider calls.
+type Service struct {
+	database *sql.DB
+	store    credentials.Store
+	emit     func(name string, data any)
+	client   *http.Client
+	endpoint func(provider, baseURL string) string
+}
+
+// NewService returns an assistant backed by database and the protected store.
+func NewService(database *sql.DB, store credentials.Store, emit func(name string, data any)) *Service {
+	if emit == nil {
+		emit = func(string, any) {}
+	}
+	return &Service{
+		database: database,
+		store:    store,
+		emit:     emit,
+		client:   &http.Client{Timeout: 5 * time.Minute},
+		endpoint: resolveEndpoint,
+	}
+}
+
+// Providers lists the choices the settings screen offers.
+func (s *Service) Providers() []Provider {
+	return Providers()
+}
+
+// Settings reports the stored choices and today's count. A missing setting
+// falls back to the first provider and no limit, so a fresh machine opens the
+// panel instead of an error.
+func (s *Service) Settings() (Settings, error) {
+	current := Settings{Provider: ProviderAnthropic, DailyLimit: 0}
+
+	if value, err := settings.String(s.database, keyProvider); err == nil && value != "" {
+		current.Provider = value
+	} else if err != nil && !errors.Is(err, settings.ErrNotFound) {
+		return Settings{}, err
+	}
+	if value, err := settings.String(s.database, keyModel); err == nil {
+		current.Model = value
+	} else if err != nil && !errors.Is(err, settings.ErrNotFound) {
+		return Settings{}, err
+	}
+	if value, err := settings.String(s.database, keyBaseURL); err == nil {
+		current.BaseURL = value
+	} else if err != nil && !errors.Is(err, settings.ErrNotFound) {
+		return Settings{}, err
+	}
+	if value, err := settings.Number(s.database, keyDailyLimit); err == nil {
+		current.DailyLimit = int(value)
+	} else if err != nil && !errors.Is(err, settings.ErrNotFound) {
+		return Settings{}, err
+	}
+
+	stored, err := s.KeyStored(current.Provider)
+	if err != nil {
+		return Settings{}, err
+	}
+	current.KeyStored = stored
+
+	used, err := s.usedToday()
+	if err != nil {
+		return Settings{}, err
+	}
+	current.UsedToday = used
+
+	return current, nil
+}
+
+// SaveSettings validates and stores the choices. The key is not part of them.
+func (s *Service) SaveSettings(next Settings) (Settings, error) {
+	provider := strings.TrimSpace(next.Provider)
+	if !KnownProvider(provider) {
+		return Settings{}, fmt.Errorf("unknown assistant provider %q", provider)
+	}
+	model := strings.TrimSpace(next.Model)
+	if model == "" {
+		return Settings{}, ErrNoModel
+	}
+
+	baseURL := strings.TrimSpace(next.BaseURL)
+	if baseURL != "" {
+		parsed, err := url.Parse(baseURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return Settings{}, errors.New("the base URL must be an http or https address")
+		}
+	}
+	if provider == ProviderCompatible && baseURL == "" {
+		return Settings{}, errors.New("an OpenAI-compatible endpoint needs its base URL")
+	}
+
+	if next.DailyLimit < 0 {
+		return Settings{}, errors.New("the daily limit cannot be negative")
+	}
+
+	for _, entry := range []struct {
+		key   string
+		value string
+	}{
+		{keyProvider, provider},
+		{keyModel, model},
+		{keyBaseURL, baseURL},
+	} {
+		if err := settings.SetString(s.database, entry.key, entry.value); err != nil {
+			return Settings{}, fmt.Errorf("save the assistant settings: %w", err)
+		}
+	}
+	if err := settings.SetNumber(s.database, keyDailyLimit, float64(next.DailyLimit)); err != nil {
+		return Settings{}, fmt.Errorf("save the daily limit: %w", err)
+	}
+
+	return s.Settings()
+}
+
+// KeyStored reports whether a key exists for provider. The key itself is never
+// returned to a caller outside this package.
+func (s *Service) KeyStored(provider string) (bool, error) {
+	if !KnownProvider(provider) {
+		return false, fmt.Errorf("unknown assistant provider %q", provider)
+	}
+	_, err := s.store.Get(credentials.AssistantKey(provider))
+	if errors.Is(err, credentials.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// SaveKey stores provider's key in the protected store, replacing an older one.
+func (s *Service) SaveKey(provider string, key string) error {
+	if !KnownProvider(provider) {
+		return fmt.Errorf("unknown assistant provider %q", provider)
+	}
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return errors.New("paste a key before saving")
+	}
+	return s.store.Set(credentials.AssistantKey(provider), trimmed)
+}
+
+// RemoveKey deletes provider's stored key.
+func (s *Service) RemoveKey(provider string) error {
+	if !KnownProvider(provider) {
+		return fmt.Errorf("unknown assistant provider %q", provider)
+	}
+	return s.store.Delete(credentials.AssistantKey(provider))
+}
+
+// Ask sends one prompt and forwards the answer as it arrives, then returns the
+// whole reply. Each increment is emitted as EventDelta.
+func (s *Service) Ask(prompt string) (Answer, error) {
+	text := strings.TrimSpace(prompt)
+	if text == "" {
+		return Answer{}, errors.New("type a message first")
+	}
+
+	current, err := s.Settings()
+	if err != nil {
+		return Answer{}, err
+	}
+	if strings.TrimSpace(current.Model) == "" {
+		return Answer{}, ErrNoModel
+	}
+
+	key, err := s.store.Get(credentials.AssistantKey(current.Provider))
+	if errors.Is(err, credentials.ErrNotFound) {
+		return Answer{}, fmt.Errorf("%w: add a %s key in Settings", ErrNoKey, current.Provider)
+	}
+	if err != nil {
+		return Answer{}, err
+	}
+
+	if current.DailyLimit > 0 && current.UsedToday >= current.DailyLimit {
+		return Answer{}, &LimitError{Limit: current.DailyLimit}
+	}
+
+	reply, err := s.stream(current, key, text)
+	if err != nil {
+		return Answer{}, err
+	}
+	if err := s.countRequest(); err != nil {
+		return Answer{}, err
+	}
+
+	return Answer{Text: reply, Provider: current.Provider, Model: current.Model}, nil
+}
+
+// stream performs one provider request and reads its event stream to the end.
+func (s *Service) stream(current Settings, key string, prompt string) (string, error) {
+	endpoint := s.endpoint(current.Provider, current.BaseURL)
+	request, err := buildRequest(current.Provider, endpoint, current.Model, key, prompt)
+	if err != nil {
+		return "", err
+	}
+
+	response, err := s.client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("the provider could not be reached: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		message := strings.TrimSpace(string(detail))
+		if message == "" {
+			message = http.StatusText(response.StatusCode)
+		}
+		return "", fmt.Errorf("the provider answered %d: %s", response.StatusCode, message)
+	}
+
+	var answer strings.Builder
+	reader := bufio.NewReader(response.Body)
+	for {
+		line, readErr := reader.ReadString('\n')
+		if readErr != nil && readErr != io.EOF {
+			return answer.String(), fmt.Errorf("the answer stopped early: %w", readErr)
+		}
+
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "data:") {
+			payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+			if payload == "[DONE]" {
+				break
+			}
+			piece, chunkErr := chunk(current.Provider, payload)
+			if chunkErr != nil {
+				return answer.String(), fmt.Errorf("the provider reported: %w", chunkErr)
+			}
+			if piece != "" {
+				answer.WriteString(piece)
+				s.emit(EventDelta, map[string]string{"text": piece})
+			}
+		}
+
+		if readErr == io.EOF {
+			break
+		}
+	}
+
+	if strings.TrimSpace(answer.String()) == "" {
+		return "", errors.New("the provider returned an empty answer")
+	}
+	return answer.String(), nil
+}
+
+// resolveEndpoint turns the operator's base URL into the address to call. An
+// empty base URL uses the provider's own endpoint.
+func resolveEndpoint(provider, baseURL string) string {
+	base := strings.TrimSuffix(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return DefaultEndpoint(provider)
+	}
+
+	switch provider {
+	case ProviderAnthropic:
+		if strings.HasSuffix(base, "/messages") {
+			return base
+		}
+		return base + "/messages"
+	case ProviderOpenAI, ProviderCompatible:
+		if strings.HasSuffix(base, "/chat/completions") {
+			return base
+		}
+		return base + "/chat/completions"
+	}
+	return base
+}
+
+// today is the local date the limit is counted against, so the limit resets at
+// the operator's midnight rather than UTC's.
+func today() string {
+	return time.Now().Format("2006-01-02")
+}
+
+func (s *Service) usedToday() (int, error) {
+	var count int
+	err := s.database.QueryRow(`SELECT requests FROM assistant_usage WHERE day = ?`, today()).Scan(&count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read the assistant usage: %w", err)
+	}
+	return count, nil
+}
+
+func (s *Service) countRequest() error {
+	_, err := s.database.Exec(`
+		INSERT INTO assistant_usage (day, requests) VALUES (?, 1)
+		ON CONFLICT(day) DO UPDATE SET requests = requests + 1`, today())
+	if err != nil {
+		return fmt.Errorf("record the assistant request: %w", err)
+	}
+	return nil
+}

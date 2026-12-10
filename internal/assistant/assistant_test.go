@@ -1,0 +1,334 @@
+package assistant
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"locafy.dev/desktop/internal/credentials"
+	"locafy.dev/desktop/internal/db"
+)
+
+// memoryStore stands in for the operating system's protected store.
+type memoryStore map[string]string
+
+func (m memoryStore) Set(name string, secret string) error {
+	m[name] = secret
+	return nil
+}
+
+func (m memoryStore) Get(name string) (string, error) {
+	if value, ok := m[name]; ok {
+		return value, nil
+	}
+	return "", credentials.ErrNotFound
+}
+
+func (m memoryStore) Delete(name string) error {
+	delete(m, name)
+	return nil
+}
+
+func openDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	database, err := db.Open(filepath.Join(t.TempDir(), "locafy.db"))
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := db.Migrate(database); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return database
+}
+
+func newAssistant(t *testing.T, endpoint string) (*Service, memoryStore, *[]string) {
+	t.Helper()
+	database := openDatabase(t)
+	store := memoryStore{}
+	emitted := []string{}
+	service := NewService(database, store, func(_ string, data any) {
+		if delta, ok := data.(map[string]string); ok {
+			emitted = append(emitted, delta["text"])
+		}
+	})
+	service.endpoint = func(string, string) string { return endpoint }
+	if _, err := service.SaveSettings(Settings{Provider: ProviderAnthropic, Model: "test-model"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := service.SaveKey(ProviderAnthropic, "sk-ant-test"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+	return service, store, &emitted
+}
+
+func TestAnthropicStreamsItsAnswer(t *testing.T) {
+	var seenAuth, seenVersion, seenModel string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAuth = r.Header.Get("x-api-key")
+		seenVersion = r.Header.Get("anthropic-version")
+		body := make([]byte, r.ContentLength)
+		_, _ = r.Body.Read(body)
+		seenModel = string(body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\n")
+	}))
+	defer server.Close()
+
+	service, _, emitted := newAssistant(t, server.URL+"/messages")
+	answer, err := service.Ask("hi")
+	if err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if answer.Text != "Hello" {
+		t.Fatalf("answer = %q, want the streamed text joined", answer.Text)
+	}
+	if seenAuth != "sk-ant-test" || seenVersion == "" {
+		t.Fatalf("headers = %q %q, want the key and the API version", seenAuth, seenVersion)
+	}
+	if !strings.Contains(seenModel, "test-model") || !strings.Contains(seenModel, `"stream":true`) {
+		t.Fatalf("body = %q, want the model and a streaming request", seenModel)
+	}
+	if strings.Join(*emitted, "|") != "Hel|lo" {
+		t.Fatalf("deltas = %q, want each piece as it arrived", *emitted)
+	}
+}
+
+func TestOpenAISendsTheBearerKey(t *testing.T) {
+	var seenAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAuth = r.Header.Get("Authorization")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Done\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	service, _, _ := newAssistant(t, server.URL+"/chat/completions")
+	if _, err := service.SaveSettings(Settings{Provider: ProviderOpenAI, Model: "gpt-test"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := service.SaveKey(ProviderOpenAI, "sk-test"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+
+	answer, err := service.Ask("hi")
+	if err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if answer.Text != "Done" {
+		t.Fatalf("answer = %q, want the streamed text", answer.Text)
+	}
+	if seenAuth != "Bearer sk-test" {
+		t.Fatalf("authorization = %q, want the bearer key", seenAuth)
+	}
+}
+
+func TestCompatibleEndpointUsesTheBaseURL(t *testing.T) {
+	var seenPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"local\"}}]}\n\n")
+	}))
+	defer server.Close()
+
+	database := openDatabase(t)
+	service := NewService(database, memoryStore{}, nil)
+	service.endpoint = resolveEndpoint
+	if _, err := service.SaveSettings(Settings{
+		Provider: ProviderCompatible,
+		Model:    "llama-test",
+		BaseURL:  server.URL + "/v1",
+	}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := service.SaveKey(ProviderCompatible, "local-key"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+
+	answer, err := service.Ask("hi")
+	if err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if answer.Text != "local" {
+		t.Fatalf("answer = %q", answer.Text)
+	}
+	if seenPath != "/v1/chat/completions" {
+		t.Fatalf("path = %q, want the operator's base URL plus the chat path", seenPath)
+	}
+}
+
+func TestGoogleUsesItsStreamPathAndKey(t *testing.T) {
+	var seenPath, seenQuery string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		seenQuery = r.URL.RawQuery
+		fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gem\"},{\"text\":\"ini\"}]}}]}\n\n")
+	}))
+	defer server.Close()
+
+	database := openDatabase(t)
+	service := NewService(database, memoryStore{}, nil)
+	service.endpoint = func(provider, baseURL string) string { return server.URL + "/v1beta" }
+	if _, err := service.SaveSettings(Settings{Provider: ProviderGoogle, Model: "gemini-test"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := service.SaveKey(ProviderGoogle, "google-key"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+
+	answer, err := service.Ask("hi")
+	if err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if answer.Text != "Gemini" {
+		t.Fatalf("answer = %q, want the streamed parts joined", answer.Text)
+	}
+	if !strings.HasSuffix(seenPath, "/models/gemini-test:streamGenerateContent") {
+		t.Fatalf("path = %q, want the model's stream action", seenPath)
+	}
+	if !strings.Contains(seenQuery, "alt=sse") || !strings.Contains(seenQuery, "key=google-key") {
+		t.Fatalf("query = %q, want the event stream and the key", seenQuery)
+	}
+}
+
+func TestTheDailyLimitRefusesTheNextRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"ok\"}}\n\n")
+	}))
+	defer server.Close()
+
+	service, _, _ := newAssistant(t, server.URL+"/messages")
+	current, err := service.SaveSettings(Settings{Provider: ProviderAnthropic, Model: "test-model", DailyLimit: 1})
+	if err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if current.DailyLimit != 1 {
+		t.Fatalf("limit = %d, want 1", current.DailyLimit)
+	}
+
+	if _, err := service.Ask("first"); err != nil {
+		t.Fatalf("first ask: %v", err)
+	}
+
+	_, err = service.Ask("second")
+	var limit *LimitError
+	if !errors.As(err, &limit) {
+		t.Fatalf("second ask = %v, want the daily-limit refusal", err)
+	}
+	if limit.Limit != 1 || !strings.Contains(err.Error(), "1 requests") {
+		t.Fatalf("refusal = %v, want it to name the limit", err)
+	}
+
+	after, err := service.Settings()
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	if after.UsedToday != 1 {
+		t.Fatalf("used today = %d, want the completed request counted once", after.UsedToday)
+	}
+
+	// A limit of zero means no limit at all.
+	if _, err := service.SaveSettings(Settings{Provider: ProviderAnthropic, Model: "test-model"}); err != nil {
+		t.Fatalf("clear the limit: %v", err)
+	}
+	if _, err := service.Ask("again"); err != nil {
+		t.Fatalf("ask with no limit: %v", err)
+	}
+}
+
+func TestSettingsAreValidated(t *testing.T) {
+	database := openDatabase(t)
+	service := NewService(database, memoryStore{}, nil)
+
+	for _, testCase := range []struct {
+		name     string
+		settings Settings
+	}{
+		{"unknown provider", Settings{Provider: "someone", Model: "m"}},
+		{"no model", Settings{Provider: ProviderAnthropic, Model: "  "}},
+		{"compatible without a base URL", Settings{Provider: ProviderCompatible, Model: "m"}},
+		{"a base URL that is not a URL", Settings{Provider: ProviderAnthropic, Model: "m", BaseURL: "not a url"}},
+		{"a negative limit", Settings{Provider: ProviderAnthropic, Model: "m", DailyLimit: -1}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if _, err := service.SaveSettings(testCase.settings); err == nil {
+				t.Fatalf("SaveSettings(%+v) = nil, want a refusal", testCase.settings)
+			}
+		})
+	}
+
+	if _, err := service.SaveSettings(Settings{Provider: ProviderAnthropic, Model: "m", DailyLimit: 40}); err != nil {
+		t.Fatalf("a valid setting was refused: %v", err)
+	}
+}
+
+func TestTheKeyIsStoredButNeverReported(t *testing.T) {
+	database := openDatabase(t)
+	store := memoryStore{}
+	service := NewService(database, store, nil)
+	if _, err := service.SaveSettings(Settings{Provider: ProviderAnthropic, Model: "m"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+
+	stored, err := service.KeyStored(ProviderAnthropic)
+	if err != nil || stored {
+		t.Fatalf("KeyStored = %v %v, want nothing stored yet", stored, err)
+	}
+	if _, err := service.Ask("hi"); !errors.Is(err, ErrNoKey) {
+		t.Fatalf("ask without a key = %v, want ErrNoKey", err)
+	}
+
+	if err := service.SaveKey(ProviderAnthropic, "  sk-ant-secret  "); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+	if store[credentials.AssistantKey(ProviderAnthropic)] != "sk-ant-secret" {
+		t.Fatal("the key was not stored trimmed in the protected store")
+	}
+	current, err := service.Settings()
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	if !current.KeyStored {
+		t.Fatalf("settings = %+v, want the stored key reported as present", current)
+	}
+
+	if err := service.RemoveKey(ProviderAnthropic); err != nil {
+		t.Fatalf("remove key: %v", err)
+	}
+	if current, _ := service.Settings(); current.KeyStored {
+		t.Fatal("settings still claims a key after its removal")
+	}
+}
+
+func TestAProviderErrorIsReportedWithItsOwnWords(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"error\":{\"message\":\"invalid x-api-key\"}}\n\n")
+	}))
+	defer server.Close()
+
+	service, _, _ := newAssistant(t, server.URL+"/messages")
+	_, err := service.Ask("hi")
+	if err == nil || !strings.Contains(err.Error(), "invalid x-api-key") {
+		t.Fatalf("ask = %v, want the provider's own message", err)
+	}
+}
+
+func TestAnHTTPRefusalCarriesTheStatusAndBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"error":{"message":"bad key"}}`)
+	}))
+	defer server.Close()
+
+	service, _, _ := newAssistant(t, server.URL+"/messages")
+	_, err := service.Ask("hi")
+	if err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "bad key") {
+		t.Fatalf("ask = %v, want the status and the provider's body", err)
+	}
+}
