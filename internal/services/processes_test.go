@@ -3,7 +3,37 @@ package services
 import (
 	"testing"
 	"time"
+
+	"locafy.dev/desktop/internal/db"
 )
+
+func TestProcessesListsEveryProjectWhenNoneIsGiven(t *testing.T) {
+	database, projectID, root := setup(t)
+	first := create(t, database, root, projectID, "first")
+
+	secondProject := db.NewID()
+	if _, err := database.Exec(`INSERT INTO projects (id, name, root_path, kind) VALUES (?, ?, ?, 'managed')`,
+		secondProject, "Second", root); err != nil {
+		t.Fatalf("create second project: %v", err)
+	}
+	second := create(t, database, root, secondProject, "second")
+
+	if _, err := database.Exec(`UPDATE services SET status = ?, pid = ? WHERE id = ?`, StatusRunning, 6001, first.ID); err != nil {
+		t.Fatalf("mark first running: %v", err)
+	}
+	if _, err := database.Exec(`UPDATE services SET status = ?, pid = ? WHERE id = ?`, StatusRunning, 6002, second.ID); err != nil {
+		t.Fatalf("mark second running: %v", err)
+	}
+
+	service := &Service{database: database}
+	processes, err := service.Processes("")
+	if err != nil {
+		t.Fatalf("machine-wide processes: %v", err)
+	}
+	if len(processes) != 2 {
+		t.Fatalf("processes = %+v, want both projects' services", processes)
+	}
+}
 
 func TestProcessesListsTheServicesThatAreRunning(t *testing.T) {
 	database, projectID, root := setup(t)

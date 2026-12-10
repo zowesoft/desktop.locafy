@@ -1,5 +1,10 @@
 package applications
 
+import (
+	"database/sql"
+	"fmt"
+)
+
 // KindApplication marks a process row that came from an application record.
 const KindApplication = "application"
 
@@ -35,10 +40,11 @@ func (s *Supervisor) liveProcess(id string) (pid int, usage Usage, measured bool
 	return live.pid, live.usage, live.usage != (Usage{})
 }
 
-// Processes lists the applications of one project that are running now. A
-// stopped record owns no process, so it is not listed.
+// Processes lists the applications that are running now. An empty project id
+// asks for the whole machine, which is what the top bar counts; a project id
+// asks for that project's tab.
 func (s *Service) Processes(projectID string) ([]Process, error) {
-	apps, err := List(s.database, projectID)
+	apps, err := processApplications(s.database, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -68,4 +74,34 @@ func (s *Service) Processes(projectID string) ([]Process, error) {
 		})
 	}
 	return processes, nil
+}
+
+// processApplications reads the records a process list is built from. The
+// machine-wide read skips applications of a removed project, so a project that
+// is gone cannot leave a row behind in the count.
+func processApplications(database *sql.DB, projectID string) ([]Application, error) {
+	if projectID != "" {
+		return List(database, projectID)
+	}
+
+	rows, err := database.Query(`SELECT id, project_id, name, directory, language, framework, marker,
+			start_command, stop_command, status, exit_code, error, started_at, port, port_conflict,
+			health, health_detail, health_checked_at, runtime_id, source, scaffold_recipe, scaffold_options, created_at, updated_at
+		FROM applications
+		WHERE deleted_at IS NULL AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)
+		ORDER BY name COLLATE NOCASE`)
+	if err != nil {
+		return nil, fmt.Errorf("list every application: %w", err)
+	}
+	defer rows.Close()
+
+	var apps []Application
+	for rows.Next() {
+		app, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		apps = append(apps, app)
+	}
+	return apps, rows.Err()
 }

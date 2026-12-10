@@ -8,6 +8,52 @@ import (
 	"locafy.dev/desktop/internal/projects"
 )
 
+func TestProcessesListsTheWholeMachineWhenNoProjectIsGiven(t *testing.T) {
+	database := openDatabase(t)
+	first, err := projects.Create(database, testDir(t), "First")
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	second, err := projects.Create(database, testDir(t), "Second")
+	if err != nil {
+		t.Fatalf("create second project: %v", err)
+	}
+
+	one, err := Create(database, first.ID, CreateInput{Directory: ".", Name: "One"})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+	two, err := Create(database, second.ID, CreateInput{Directory: ".", Name: "Two"})
+	if err != nil {
+		t.Fatalf("create second application: %v", err)
+	}
+
+	service := NewService(database, nil)
+	service.supervisor.runs[one.ID] = &run{pid: 111}
+	service.supervisor.runs[two.ID] = &run{pid: 222}
+
+	processes, err := service.Processes("")
+	if err != nil {
+		t.Fatalf("machine-wide processes: %v", err)
+	}
+	if len(processes) != 2 {
+		t.Fatalf("processes = %+v, want both projects' applications", processes)
+	}
+
+	// A removed project takes its applications out of the machine-wide count
+	// even if a run still exists in memory.
+	if _, err := database.Exec(`UPDATE projects SET deleted_at = ? WHERE id = ?`, "2026-12-10T00:00:00Z", second.ID); err != nil {
+		t.Fatalf("remove project: %v", err)
+	}
+	processes, err = service.Processes("")
+	if err != nil {
+		t.Fatalf("machine-wide processes after removal: %v", err)
+	}
+	if len(processes) != 1 || processes[0].ID != one.ID {
+		t.Fatalf("processes = %+v, want only the live project's application", processes)
+	}
+}
+
 func TestProcessesListsTheApplicationsThatAreRunning(t *testing.T) {
 	database := openDatabase(t)
 	project, err := projects.Create(database, testDir(t), "Process list")

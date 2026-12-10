@@ -72,8 +72,9 @@ export function Output(id: string): $CancellablePromise<string[] | null> {
 }
 
 /**
- * Processes lists the applications of one project that are running now. A
- * stopped record owns no process, so it is not listed.
+ * Processes lists the applications that are running now. An empty project id
+ * asks for the whole machine, which is what the top bar counts; a project id
+ * asks for that project's tab.
  */
 export function Processes(projectID: string): $CancellablePromise<$models.Process[] | null> {
     return $Call.ByID(1665752255, projectID);

@@ -6,11 +6,21 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as StatusService from "../../bindings/locafy.dev/desktop/internal/status/service";
+import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
+import * as ServicesService from "../../bindings/locafy.dev/desktop/internal/services/service";
 import type { Health, Notification } from "../../bindings/locafy.dev/desktop/internal/status/models";
 import { playNotificationSound } from "@/lib/notification-sound";
 import { EngineStatus, Notifications, notificationsKey } from "./top-bar-status";
 
 vi.mock("@/lib/notification-sound", () => ({ playNotificationSound: vi.fn() }));
+
+vi.mock("../../bindings/locafy.dev/desktop/internal/applications/service", () => ({
+  Processes: vi.fn(),
+}));
+
+vi.mock("../../bindings/locafy.dev/desktop/internal/services/service", () => ({
+  Processes: vi.fn(),
+}));
 
 vi.mock("../../bindings/locafy.dev/desktop/internal/status/service", () => ({
   Health: vi.fn(),
@@ -90,6 +100,10 @@ beforeEach(() => {
   vi.mocked(StatusService.UnreadNotifications).mockResolvedValue(0);
   vi.mocked(StatusService.MarkNotificationsSeen).mockReset();
   vi.mocked(StatusService.MarkNotificationsSeen).mockResolvedValue(undefined);
+  vi.mocked(ApplicationsService.Processes).mockReset();
+  vi.mocked(ApplicationsService.Processes).mockResolvedValue([]);
+  vi.mocked(ServicesService.Processes).mockReset();
+  vi.mocked(ServicesService.Processes).mockResolvedValue([]);
 });
 
 describe("EngineStatus", () => {
@@ -170,6 +184,50 @@ describe("EngineStatus", () => {
       "aria-valuenow",
       "56",
     );
+  });
+
+  it("counts every running process and names the first few", async () => {
+    const user = userEvent.setup();
+    vi.mocked(StatusService.Health).mockResolvedValue(health);
+    const process = (id: string, name: string, kind: string, pid: number) => ({
+      ID: id,
+      Name: name,
+      Kind: kind,
+      Status: "running",
+      PID: pid,
+      Port: 3000,
+      StartedAt: new Date().toISOString(),
+      Health: "healthy",
+      CPUPercent: 1,
+      MemoryBytes: 1024,
+      Measured: true,
+    });
+    vi.mocked(ApplicationsService.Processes).mockResolvedValue([
+      process("a1", "Web server", "application", 4242),
+    ]);
+    vi.mocked(ServicesService.Processes).mockResolvedValue([
+      process("s1", "PostgreSQL", "service", 5151),
+    ]);
+
+    renderWithQuery(<EngineStatus />);
+    await user.click(await screen.findByRole("button", { name: /Locafy running/ }));
+
+    expect(await screen.findByText("Running processes")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText("Web server")).toBeInTheDocument();
+    expect(screen.getByText("App · 4242")).toBeInTheDocument();
+    expect(screen.getByText("PostgreSQL")).toBeInTheDocument();
+    expect(screen.getByText("Service · 5151")).toBeInTheDocument();
+  });
+
+  it("says that no process is running when the machine runs none", async () => {
+    const user = userEvent.setup();
+    vi.mocked(StatusService.Health).mockResolvedValue(health);
+
+    renderWithQuery(<EngineStatus />);
+    await user.click(await screen.findByRole("button", { name: /Locafy running/ }));
+
+    expect(await screen.findByText("No process is running.")).toBeInTheDocument();
   });
 });
 

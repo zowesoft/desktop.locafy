@@ -5,12 +5,15 @@ import {
   Bell,
   CircleCheck,
   HardDrive,
+  Layers,
   Monitor,
   Clock,
   TriangleExclamationPoint,
   XIcon,
 } from "lucide-react";
 import * as StatusService from "../../bindings/locafy.dev/desktop/internal/status/service";
+import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
+import * as ServicesService from "../../bindings/locafy.dev/desktop/internal/services/service";
 import { ActivityActor } from "@/components/activity-actor";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -141,6 +144,22 @@ function ResourceBar({
 /** Engine and machine state, read from the backend rather than assumed. */
 export function EngineStatus() {
   const status = useMachineStatus();
+  // The same reads the project's Processes tab uses, with no project id, so
+  // the top bar counts every process Locafy started on this machine.
+  const processes = useQuery({
+    queryKey: ["processes", "machine"],
+    queryFn: async () => {
+      const [applications, services] = await Promise.all([
+        ApplicationsService.Processes(""),
+        ServicesService.Processes(""),
+      ]);
+      return [...(applications ?? []), ...(services ?? [])].sort((left, right) =>
+        left.Name.localeCompare(right.Name),
+      );
+    },
+    refetchInterval: 2000,
+  });
+  const running = processes.data ?? [];
 
   const healthy = status.data?.Healthy === true;
   const label = status.isPending
@@ -212,6 +231,33 @@ export function EngineStatus() {
             />
           </div>
         )}
+
+        <div className="mt-4 space-y-1.5 border-t border-border pt-3 text-xs">
+          <p className="flex items-center justify-between font-medium">
+            <span>Running processes</span>
+            <span className="tabular-nums text-muted-foreground">{running.length}</span>
+          </p>
+          {processes.isError ? (
+            <p className="text-destructive">The process list could not be read.</p>
+          ) : running.length === 0 ? (
+            <p className="text-muted-foreground">No process is running.</p>
+          ) : (
+            <ul className="space-y-1">
+              {running.slice(0, 5).map((process) => (
+                <li key={`${process.Kind}-${process.ID}`} className="flex items-center gap-2">
+                  <Layers className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{process.Name}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {process.Kind === "service" ? "Service" : "App"} · {process.PID}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {running.length > 5 && (
+            <p className="text-muted-foreground">and {running.length - 5} more</p>
+          )}
+        </div>
 
         {status.data && (
           <div className="mt-4 space-y-3 border-t border-border pt-3">
