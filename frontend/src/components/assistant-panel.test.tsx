@@ -62,6 +62,7 @@ beforeEach(() => {
     Text: "Hello there",
     Provider: "anthropic",
     Model: "claude-test",
+    Tools: null,
   });
 });
 
@@ -73,7 +74,7 @@ describe("AssistantPanel", () => {
   });
 
   it("grows the answer as the stream arrives and settles on the final text", async () => {
-    let finish: (answer: { Text: string; Provider: string; Model: string }) => void = () => {};
+    let finish: (answer: { Text: string; Provider: string; Model: string; Tools: string[] | null }) => void = () => {};
     vi.mocked(AssistantService.Ask).mockReturnValue(
       new Promise((resolve) => {
         finish = resolve;
@@ -96,7 +97,7 @@ describe("AssistantPanel", () => {
     });
     expect(await screen.findByText("Hello")).toBeInTheDocument();
 
-    act(() => finish({ Text: "Hello there", Provider: "anthropic", Model: "claude-test" }));
+    act(() => finish({ Text: "Hello there", Provider: "anthropic", Model: "claude-test", Tools: [] }));
     await waitFor(() => expect(screen.getByText("Hello there")).toBeInTheDocument());
   });
 

@@ -277,6 +277,42 @@ var tools = []tool{
 	},
 }
 
+// Definition is a tool's public shape. The in-app assistant offers the same
+// tools to a model, so its surface and the MCP server's cannot drift.
+type Definition struct {
+	Name        string
+	Description string
+	Write       bool
+	Schema      map[string]any
+}
+
+// Definitions lists the tools a caller may offer, with every write tool
+// included when allowWrites is true.
+func Definitions(allowWrites bool) []Definition {
+	visible := visibleTools(allowWrites)
+	list := make([]Definition, 0, len(visible))
+	for _, entry := range visible {
+		list = append(list, Definition{
+			Name:        entry.name,
+			Description: entry.description,
+			Write:       entry.write,
+			Schema:      entry.schema,
+		})
+	}
+	return list
+}
+
+// Invoke runs one tool by name. Write tools are allowed: the caller has already
+// decided that its actor may act (the assistant runs with writes on by
+// default, ADR-0027).
+func Invoke(c *Client, name string, args map[string]any) (json.RawMessage, error) {
+	entry, ok := findTool(name, true)
+	if !ok {
+		return nil, fmt.Errorf("no tool named %q", name)
+	}
+	return entry.call(c, args)
+}
+
 // visibleTools returns the tools this run may offer: a read-only server hides
 // every tool that would change something.
 func visibleTools(allowWrites bool) []tool {

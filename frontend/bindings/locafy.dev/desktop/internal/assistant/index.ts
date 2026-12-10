@@ -9,5 +9,6 @@ export {
 export type {
     Answer,
     Provider,
-    Settings
+    Settings,
+    ToolRunner
 } from "./models.js";

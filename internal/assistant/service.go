@@ -1,15 +1,14 @@
-// Package assistant runs the in-app assistant: it builds one prompt into the
-// chosen provider's streaming request, forwards the answer as it arrives, keeps
-// the owner's key in the operating system's protected store, and counts requests
-// against a daily limit. ADR-0027 records the decisions.
+// Package assistant runs the in-app assistant: it sends a prompt to the chosen
+// provider, runs the tools the model asks for through the engine's own API,
+// forwards the answer as it arrives, keeps the owner's key in the operating
+// system's protected store, and counts requests against a daily limit. ADR-0027
+// records the decisions.
 package assistant
 
 import (
-	"bufio"
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -27,8 +26,12 @@ const (
 	keyDailyLimit = "assistant.daily_limit"
 )
 
-// EventDelta carries one piece of a streamed answer.
-const EventDelta = "assistant:delta"
+// EventDelta carries one piece of a streamed answer. EventTool carries one
+// action the assistant takes, so the panel can show it.
+const (
+	EventDelta = "assistant:delta"
+	EventTool  = "assistant:tool"
+)
 
 // ErrNoKey means no key is stored for the chosen provider.
 var ErrNoKey = errors.New("no key is stored for this provider")
@@ -61,6 +64,8 @@ type Answer struct {
 	Text     string
 	Provider string
 	Model    string
+	// Tools names the actions the assistant took, in order.
+	Tools []string
 }
 
 // Service owns the assistant's settings, key, usage count and provider calls.
@@ -70,6 +75,9 @@ type Service struct {
 	emit     func(name string, data any)
 	client   *http.Client
 	endpoint func(provider, baseURL string) string
+	// tools is the surface offered to the model: the same tools the MCP server
+	// and the CLI use. Writes are on by default.
+	tools ToolRunner
 }
 
 // NewService returns an assistant backed by database and the protected store.
@@ -84,6 +92,12 @@ func NewService(database *sql.DB, store credentials.Store, emit func(name string
 		client:   &http.Client{Timeout: 5 * time.Minute},
 		endpoint: resolveEndpoint,
 	}
+}
+
+// SetTools gives the assistant a tool surface. Without one it answers in text
+// only, which is how the tests run a stub model.
+func (s *Service) SetTools(tools ToolRunner) {
+	s.tools = tools
 }
 
 // Providers lists the choices the settings screen offers.
@@ -242,7 +256,11 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 		return Answer{}, &LimitError{Limit: current.DailyLimit}
 	}
 
-	reply, err := s.stream(current, key, text)
+	offered := []Tool(nil)
+	if s.tools != nil {
+		offered = s.tools.List()
+	}
+	reply, used, err := s.converse(current, key, text, offered)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -250,65 +268,7 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 		return Answer{}, err
 	}
 
-	return Answer{Text: reply, Provider: current.Provider, Model: current.Model}, nil
-}
-
-// stream performs one provider request and reads its event stream to the end.
-func (s *Service) stream(current Settings, key string, prompt string) (string, error) {
-	endpoint := s.endpoint(current.Provider, current.BaseURL)
-	request, err := buildRequest(current.Provider, endpoint, current.Model, key, prompt)
-	if err != nil {
-		return "", err
-	}
-
-	response, err := s.client.Do(request)
-	if err != nil {
-		return "", fmt.Errorf("the provider could not be reached: %w", err)
-	}
-	defer response.Body.Close()
-
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		detail, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		message := strings.TrimSpace(string(detail))
-		if message == "" {
-			message = http.StatusText(response.StatusCode)
-		}
-		return "", fmt.Errorf("the provider answered %d: %s", response.StatusCode, message)
-	}
-
-	var answer strings.Builder
-	reader := bufio.NewReader(response.Body)
-	for {
-		line, readErr := reader.ReadString('\n')
-		if readErr != nil && readErr != io.EOF {
-			return answer.String(), fmt.Errorf("the answer stopped early: %w", readErr)
-		}
-
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "data:") {
-			payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-			if payload == "[DONE]" {
-				break
-			}
-			piece, chunkErr := chunk(current.Provider, payload)
-			if chunkErr != nil {
-				return answer.String(), fmt.Errorf("the provider reported: %w", chunkErr)
-			}
-			if piece != "" {
-				answer.WriteString(piece)
-				s.emit(EventDelta, map[string]string{"text": piece})
-			}
-		}
-
-		if readErr == io.EOF {
-			break
-		}
-	}
-
-	if strings.TrimSpace(answer.String()) == "" {
-		return "", errors.New("the provider returned an empty answer")
-	}
-	return answer.String(), nil
+	return Answer{Text: reply, Provider: current.Provider, Model: current.Model, Tools: used}, nil
 }
 
 // resolveEndpoint turns the operator's base URL into the address to call. An

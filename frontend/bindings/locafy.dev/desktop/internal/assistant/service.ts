@@ -59,6 +59,14 @@ export function SaveSettings(next: $models.Settings): $CancellablePromise<$model
 }
 
 /**
+ * SetTools gives the assistant a tool surface. Without one it answers in text
+ * only, which is how the tests run a stub model.
+ */
+export function SetTools(tools: $models.ToolRunner): $CancellablePromise<void> {
+    return $Call.ByID(404819872, tools);
+}
+
+/**
  * Settings reports the stored choices and today's count. A missing setting
  * falls back to the first provider and no limit, so a fresh machine opens the
  * panel instead of an error.

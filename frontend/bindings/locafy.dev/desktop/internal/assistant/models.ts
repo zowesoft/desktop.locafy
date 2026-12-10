@@ -8,6 +8,11 @@ export interface Answer {
     "Text": string;
     "Provider": string;
     "Model": string;
+
+    /**
+     * Tools names the actions the assistant took, in order.
+     */
+    "Tools": string[] | null;
 }
 
 /**
@@ -38,3 +43,8 @@ export interface Settings {
     "KeyStored": boolean;
     "UsedToday": number;
 }
+
+/**
+ * ToolRunner is the tool surface the assistant offers to a model.
+ */
+export type ToolRunner = any;

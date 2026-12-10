@@ -31,7 +31,7 @@ export function AssistantButton() {
   );
 }
 
-type Message = { role: "user" | "assistant"; text: string };
+type Message = { role: "user" | "assistant"; text: string; tools?: string[] };
 
 /**
  * The assistant panel: one conversation, streamed as the provider produces it,
@@ -78,6 +78,24 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
         const last = next[next.length - 1];
         if (last?.role === "assistant") {
           next[next.length - 1] = { ...last, text: last.text + payload.text };
+        }
+        return next;
+      });
+    });
+    return () => off();
+  }, []);
+
+  // Every action the assistant takes is announced as it runs, so the panel
+  // shows what it did, not only what it said.
+  useEffect(() => {
+    const off = Events.On("assistant:tool", (event) => {
+      const payload = event.data as { name?: string } | undefined;
+      if (!payload?.name || !streaming.current) return;
+      setMessages((current) => {
+        const next = [...current];
+        const last = next[next.length - 1];
+        if (last?.role === "assistant") {
+          next[next.length - 1] = { ...last, tools: [...(last.tools ?? []), payload.name as string] };
         }
         return next;
       });
@@ -136,7 +154,8 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
       setMessages((current) => {
         const next = [...current];
         const last = next[next.length - 1];
-        if (last?.role === "assistant") next[next.length - 1] = { ...last, text: answer.Text };
+        if (last?.role === "assistant")
+          next[next.length - 1] = { ...last, text: answer.Text, tools: answer.Tools ?? [] };
         return next;
       });
       void queryClient.invalidateQueries({ queryKey: assistantSettingsKey });
@@ -347,6 +366,11 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
               <p className="whitespace-pre-wrap break-words">
                 {message.text || (message.role === "assistant" ? "…" : "")}
               </p>
+              {message.tools && message.tools.length > 0 && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Actions: {message.tools.join(", ")}
+                </p>
+              )}
             </div>
           ))}
           {failure && (

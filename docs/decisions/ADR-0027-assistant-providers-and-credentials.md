@@ -92,6 +92,6 @@ still cannot pass itself off as the assistant or the window (ADR-0022).
 
 - Token accounting and cost estimates per provider.
 - A key shared across machines, which would need a sync decision.
-- Streaming the tool call itself; the first slice streams text and reports the
-  tools it used after they run.
+- Showing a tool call while the model is still deciding; an action is shown in
+  the panel when it runs, and the answer streams as it arrives.
 - A per-project spend limit.
