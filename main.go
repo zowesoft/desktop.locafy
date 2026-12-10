@@ -18,6 +18,8 @@ import (
 	"locafy.dev/desktop/internal/analytics"
 	"locafy.dev/desktop/internal/api"
 	"locafy.dev/desktop/internal/applications"
+	"locafy.dev/desktop/internal/assistant"
+	"locafy.dev/desktop/internal/credentials"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/diagnostics"
 	"locafy.dev/desktop/internal/dialogs"
@@ -140,6 +142,18 @@ func run() error {
 	scaffoldService := scaffold.NewService(database)
 	runtimesService := runtimes.NewService()
 	downloadsService := downloads.NewService(downloadsManager)
+	// The assistant keeps its key in the operating system's protected store. A
+	// machine without one still opens the panel, which says why it cannot run.
+	secretStore, err := credentials.Default()
+	if err != nil {
+		slog.Warn("the assistant has no protected store for keys", "error", err)
+		secretStore = credentials.Unavailable{}
+	}
+	assistantService := assistant.NewService(database, secretStore, func(name string, data any) {
+		if app := application.Get(); app != nil {
+			app.Event.Emit(name, data)
+		}
+	})
 	// The vendors are re-read on a timer so a screen visit does not have to make
 	// the process wait on the network, and a vendor that failed at startup is
 	// retried without one.
@@ -171,6 +185,7 @@ func run() error {
 			application.NewService(scaffoldService),
 			application.NewService(runtimesService),
 			application.NewService(downloadsService),
+			application.NewService(assistantService),
 			application.NewService(dialogs.NewService()),
 		},
 		Assets: application.AssetOptions{

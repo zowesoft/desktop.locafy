@@ -1,0 +1,390 @@
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Events } from "@wailsio/runtime";
+import { Send, Settings2, Sparkles, Trash2, X } from "lucide-react";
+
+import * as AssistantService from "../../bindings/locafy.dev/desktop/internal/assistant/service";
+import type { Settings } from "../../bindings/locafy.dev/desktop/internal/assistant/models";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+
+export const assistantSettingsKey = ["assistant", "settings"] as const;
+
+/** The top bar's assistant button, which owns the panel's open state. */
+export function AssistantButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label="Open the assistant"
+        onClick={() => setOpen(true)}
+      >
+        <Sparkles className="size-4" />
+      </Button>
+      <AssistantPanel open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+type Message = { role: "user" | "assistant"; text: string };
+
+/**
+ * The assistant panel: one conversation, streamed as the provider produces it,
+ * with its own settings for provider, model, key and daily limit. The key is
+ * written to the engine's protected store and never read back into this window.
+ */
+export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [prompt, setPrompt] = useState("");
+  const [sending, setSending] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+  const [draft, setDraft] = useState<Settings | null>(null);
+  const [keyDraft, setKeyDraft] = useState("");
+  const [keyNotice, setKeyNotice] = useState("");
+  const streaming = useRef(false);
+
+  const settings = useQuery({
+    queryKey: assistantSettingsKey,
+    queryFn: () => AssistantService.Settings(),
+    enabled: open,
+  });
+
+  const providers = useQuery({
+    queryKey: ["assistant", "providers"],
+    queryFn: () => AssistantService.Providers(),
+    enabled: open,
+  });
+
+  // The current settings seed the form once, and again after a save.
+  useEffect(() => {
+    if (settings.data && !draft) setDraft(settings.data);
+  }, [settings.data, draft]);
+
+  // Each increment of the answer appends to the last assistant message, so the
+  // text grows while the request is still running.
+  useEffect(() => {
+    const off = Events.On("assistant:delta", (event) => {
+      const payload = event.data as { text?: string } | undefined;
+      if (!payload?.text || !streaming.current) return;
+      setMessages((current) => {
+        const next = [...current];
+        const last = next[next.length - 1];
+        if (last?.role === "assistant") {
+          next[next.length - 1] = { ...last, text: last.text + payload.text };
+        }
+        return next;
+      });
+    });
+    return () => off();
+  }, []);
+
+  const saveSettings = useMutation({
+    mutationFn: (next: Settings) => AssistantService.SaveSettings(next),
+    onSuccess: (saved) => {
+      setDraft(saved);
+      queryClient.setQueryData(assistantSettingsKey, saved);
+      setFailure("");
+    },
+    onError: (error: Error) => setFailure(error.message),
+  });
+
+  const saveKey = useMutation({
+    mutationFn: ({ provider, key }: { provider: string; key: string }) =>
+      AssistantService.SaveKey(provider, key),
+    onSuccess: () => {
+      setKeyDraft("");
+      setKeyNotice("The key is stored in this machine's protected store.");
+      void queryClient.invalidateQueries({ queryKey: assistantSettingsKey });
+    },
+    onError: (error: Error) => setKeyNotice(error.message),
+  });
+
+  const removeKey = useMutation({
+    mutationFn: (provider: string) => AssistantService.RemoveKey(provider),
+    onSuccess: () => {
+      setKeyNotice("The stored key was removed.");
+      void queryClient.invalidateQueries({ queryKey: assistantSettingsKey });
+    },
+    onError: (error: Error) => setKeyNotice(error.message),
+  });
+
+  async function send() {
+    const text = prompt.trim();
+    if (!text || sending) return;
+
+    setFailure("");
+    setPrompt("");
+    setSending(true);
+    streaming.current = true;
+    setMessages((current) => [
+      ...current,
+      { role: "user", text },
+      { role: "assistant", text: "" },
+    ]);
+
+    try {
+      const answer = await AssistantService.Ask(text);
+      // The streamed text is the answer; the returned value is the same text
+      // once complete, so it replaces the accumulation rather than adding to it.
+      setMessages((current) => {
+        const next = [...current];
+        const last = next[next.length - 1];
+        if (last?.role === "assistant") next[next.length - 1] = { ...last, text: answer.Text };
+        return next;
+      });
+      void queryClient.invalidateQueries({ queryKey: assistantSettingsKey });
+    } catch (error) {
+      setFailure((error as Error).message);
+      setMessages((current) => {
+        const next = [...current];
+        if (next[next.length - 1]?.role === "assistant" && next[next.length - 1].text === "") {
+          next.pop();
+        }
+        return next;
+      });
+    } finally {
+      streaming.current = false;
+      setSending(false);
+    }
+  }
+
+  if (!open) return null;
+
+  const current = settings.data;
+  const provider = providers.data?.find((entry) => entry.ID === draft?.Provider);
+  const needsBaseURL = provider?.NeedsBaseURL ?? draft?.Provider === "openai-compatible";
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <button
+        aria-label="Close the assistant"
+        className="absolute inset-0 bg-black/40"
+        onClick={onClose}
+      />
+      <aside
+        aria-label="Assistant"
+        className="relative flex h-full w-[440px] max-w-full flex-col border-l border-border bg-card shadow-xl"
+      >
+        <header className="flex items-center gap-2 border-b border-border px-4 py-3">
+          <Sparkles className="size-4 text-primary" />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-semibold">Assistant</h2>
+            <p className="truncate text-xs text-muted-foreground">
+              {current
+                ? `${current.Provider} · ${current.Model || "no model chosen"}${
+                    current.DailyLimit > 0
+                      ? ` · ${current.UsedToday} of ${current.DailyLimit} today`
+                      : ""
+                  }`
+                : "Reading settings…"}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Assistant settings"
+            onClick={() => setShowSettings((value) => !value)}
+          >
+            <Settings2 className="size-4" />
+          </Button>
+          <Button size="sm" variant="ghost" aria-label="Close the assistant" onClick={onClose}>
+            <X className="size-4" />
+          </Button>
+        </header>
+
+        {showSettings && draft && (
+          <section className="space-y-3 border-b border-border bg-muted/20 px-4 py-3">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="assistant-provider">Provider</Label>
+                <select
+                  id="assistant-provider"
+                  className="h-8 w-full rounded-md border border-border bg-card px-2 text-sm"
+                  value={draft.Provider}
+                  onChange={(event) => setDraft({ ...draft, Provider: event.target.value })}
+                >
+                  {(providers.data ?? []).map((entry) => (
+                    <option key={entry.ID} value={entry.ID}>
+                      {entry.Label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="assistant-model">Model</Label>
+                <Input
+                  id="assistant-model"
+                  className="h-8"
+                  list="assistant-models"
+                  value={draft.Model}
+                  onChange={(event) => setDraft({ ...draft, Model: event.target.value })}
+                />
+                <datalist id="assistant-models">
+                  {(provider?.Models ?? []).map((model) => (
+                    <option key={model} value={model} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            {needsBaseURL && (
+              <div className="space-y-1">
+                <Label htmlFor="assistant-base-url">Base URL</Label>
+                <Input
+                  id="assistant-base-url"
+                  className="h-8"
+                  placeholder="http://127.0.0.1:11434/v1"
+                  value={draft.BaseURL}
+                  onChange={(event) => setDraft({ ...draft, BaseURL: event.target.value })}
+                />
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <Label htmlFor="assistant-limit">Daily limit (requests, 0 for none)</Label>
+              <Input
+                id="assistant-limit"
+                className="h-8"
+                type="number"
+                min={0}
+                value={draft.DailyLimit}
+                onChange={(event) =>
+                  setDraft({ ...draft, DailyLimit: Number(event.target.value) || 0 })
+                }
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="assistant-key">
+                {draft.Provider} key {current?.KeyStored ? "· a key is stored" : "· no key yet"}
+              </Label>
+              <div className="flex gap-2">
+                <Input
+                  id="assistant-key"
+                  className="h-8"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={current?.KeyStored ? "Replace the stored key" : "Paste the key"}
+                  value={keyDraft}
+                  onChange={(event) => setKeyDraft(event.target.value)}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!keyDraft.trim() || saveKey.isPending}
+                  onClick={() => saveKey.mutate({ provider: draft.Provider, key: keyDraft })}
+                >
+                  Save
+                </Button>
+                {current?.KeyStored && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Remove the stored key"
+                    onClick={() => removeKey.mutate(draft.Provider)}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                The key goes to this machine&apos;s protected store. It is never written to the
+                database, the logs or this window.
+              </p>
+              {keyNotice && <p className="text-xs text-muted-foreground">{keyNotice}</p>}
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                {provider?.KeyHint ? `A key comes from ${provider.KeyHint}.` : ""}
+              </p>
+              <Button
+                size="sm"
+                disabled={saveSettings.isPending}
+                onClick={() => saveSettings.mutate(draft)}
+              >
+                Save settings
+              </Button>
+            </div>
+          </section>
+        )}
+
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
+          {messages.length === 0 && (
+            <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center">
+              <p className="text-sm font-medium">Ask about this machine</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                The assistant reads the same engine data as the CLI and can start, stop and create
+                things. Every action it takes is recorded as the assistant.
+              </p>
+            </div>
+          )}
+          {messages.map((message, index) => (
+            <div
+              key={index}
+              className={cn(
+                "rounded-lg px-3 py-2 text-sm",
+                message.role === "user"
+                  ? "ml-8 bg-primary/10"
+                  : "mr-8 border border-border bg-background",
+              )}
+            >
+              <div className="mb-1 flex items-center gap-2">
+                <Badge variant="secondary" className="text-[0.65rem] font-normal">
+                  {message.role === "user" ? "You" : "Assistant"}
+                </Badge>
+                {message.role === "assistant" && sending && index === messages.length - 1 && (
+                  <span className="text-xs text-muted-foreground">streaming…</span>
+                )}
+              </div>
+              <p className="whitespace-pre-wrap break-words">
+                {message.text || (message.role === "assistant" ? "…" : "")}
+              </p>
+            </div>
+          ))}
+          {failure && (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              {failure}
+            </div>
+          )}
+        </div>
+
+        <footer className="border-t border-border px-4 py-3">
+          <div className="flex items-end gap-2">
+            <textarea
+              aria-label="Message the assistant"
+              className="min-h-9 flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              rows={2}
+              placeholder={
+                current?.KeyStored ? "Ask the assistant…" : "Add a key in the settings first"
+              }
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            <Button
+              size="sm"
+              aria-label="Send"
+              disabled={sending || !prompt.trim()}
+              onClick={() => void send()}
+            >
+              <Send className="size-4" />
+            </Button>
+          </div>
+        </footer>
+      </aside>
+    </div>
+  );
+}

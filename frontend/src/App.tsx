@@ -3,6 +3,7 @@ import { AppShell } from "@/components/app-shell";
 import type { NavId } from "@/components/app-shell";
 import { ProjectSwitcher } from "@/components/project-switcher";
 import { EngineStatus, Notifications } from "@/components/top-bar-status";
+import { AssistantButton } from "@/components/assistant-panel";
 
 /** The route each navigation entry points at. */
 const navPaths: Record<NavId, string> = {
@@ -62,6 +63,7 @@ export default function App() {
       }
       topbarActions={
         <>
+          <AssistantButton />
           <EngineStatus />
           <Notifications />
         </>

@@ -1,0 +1,140 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as AssistantService from "../../bindings/locafy.dev/desktop/internal/assistant/service";
+import type { Settings } from "../../bindings/locafy.dev/desktop/internal/assistant/models";
+import { AssistantPanel } from "./assistant-panel";
+
+const handlers = new Map<string, (event: { data: unknown }) => void>();
+
+vi.mock("@wailsio/runtime", () => ({
+  Events: {
+    On: (name: string, callback: (event: { data: unknown }) => void) => {
+      handlers.set(name, callback);
+      return () => handlers.delete(name);
+    },
+  },
+}));
+
+vi.mock("../../bindings/locafy.dev/desktop/internal/assistant/service", () => ({
+  Settings: vi.fn(),
+  Providers: vi.fn(),
+  SaveSettings: vi.fn(),
+  SaveKey: vi.fn(),
+  RemoveKey: vi.fn(),
+  Ask: vi.fn(),
+}));
+
+const settings: Settings = {
+  Provider: "anthropic",
+  Model: "claude-test",
+  BaseURL: "",
+  DailyLimit: 20,
+  KeyStored: true,
+  UsedToday: 3,
+};
+
+function renderPanel() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <AssistantPanel open onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  handlers.clear();
+  vi.mocked(AssistantService.Settings).mockResolvedValue(settings);
+  vi.mocked(AssistantService.Providers).mockResolvedValue([
+    {
+      ID: "anthropic",
+      Label: "Anthropic",
+      Models: ["claude-test"],
+      NeedsBaseURL: false,
+      KeyHint: "console.anthropic.com",
+    },
+  ]);
+  vi.mocked(AssistantService.Ask).mockResolvedValue({
+    Text: "Hello there",
+    Provider: "anthropic",
+    Model: "claude-test",
+  });
+});
+
+describe("AssistantPanel", () => {
+  it("shows the provider, the model and today's count", async () => {
+    renderPanel();
+
+    expect(await screen.findByText("anthropic · claude-test · 3 of 20 today")).toBeInTheDocument();
+  });
+
+  it("grows the answer as the stream arrives and settles on the final text", async () => {
+    let finish: (answer: { Text: string; Provider: string; Model: string }) => void = () => {};
+    vi.mocked(AssistantService.Ask).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }) as ReturnType<typeof AssistantService.Ask>,
+    );
+
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    fireEvent.change(screen.getByLabelText("Message the assistant"), {
+      target: { value: "Say hello" },
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    expect(await screen.findByText("Say hello")).toBeInTheDocument();
+
+    act(() => {
+      handlers.get("assistant:delta")?.({ data: { text: "Hel" } });
+      handlers.get("assistant:delta")?.({ data: { text: "lo" } });
+    });
+    expect(await screen.findByText("Hello")).toBeInTheDocument();
+
+    act(() => finish({ Text: "Hello there", Provider: "anthropic", Model: "claude-test" }));
+    await waitFor(() => expect(screen.getByText("Hello there")).toBeInTheDocument());
+  });
+
+  it("reports a refusal from the engine instead of an empty answer", async () => {
+    vi.mocked(AssistantService.Ask).mockRejectedValue(
+      new Error("the assistant has used its 20 requests for today"),
+    );
+
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    fireEvent.change(screen.getByLabelText("Message the assistant"), {
+      target: { value: "Hello?" },
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    expect(
+      await screen.findByText("the assistant has used its 20 requests for today"),
+    ).toBeInTheDocument();
+  });
+
+  it("saves a key without ever showing the stored one", async () => {
+    vi.mocked(AssistantService.SaveKey).mockResolvedValue(undefined);
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    fireEvent.click(screen.getByLabelText("Assistant settings"));
+    const field = await screen.findByLabelText(/anthropic key/);
+    expect(field).toHaveAttribute("type", "password");
+
+    fireEvent.change(field, { target: { value: "sk-ant-new" } });
+    fireEvent.click(screen.getByText("Save"));
+
+    await waitFor(() =>
+      expect(AssistantService.SaveKey).toHaveBeenCalledWith("anthropic", "sk-ant-new"),
+    );
+    expect(
+      await screen.findByText("The key is stored in this machine's protected store."),
+    ).toBeInTheDocument();
+  });
+});

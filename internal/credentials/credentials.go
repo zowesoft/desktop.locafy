@@ -27,6 +27,15 @@ type Store interface {
 	Delete(name string) error
 }
 
+// Unavailable is a store for a machine with no protected store. Every call
+// reports that, so the feature that needs a secret can disable itself instead
+// of falling back to a plaintext file.
+type Unavailable struct{}
+
+func (Unavailable) Set(string, string) error   { return ErrUnavailable }
+func (Unavailable) Get(string) (string, error) { return "", ErrUnavailable }
+func (Unavailable) Delete(string) error        { return ErrUnavailable }
+
 // AssistantKey names the stored key of one assistant provider.
 func AssistantKey(provider string) string {
 	return "assistant.key." + provider
