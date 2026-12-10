@@ -3,6 +3,7 @@ package assistant
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,14 +20,14 @@ const maxToolRounds = 6
 // converse asks the chosen provider, runs the tools it asks for, and asks again
 // until it answers in text. Every piece of text is emitted as it arrives and
 // every tool call is announced, so the panel can show what was done.
-func (s *Service) converse(current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
+func (s *Service) converse(ctx context.Context, current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
 	switch current.Provider {
 	case ProviderAnthropic:
-		return s.converseAnthropic(current, key, prompt, tools)
+		return s.converseAnthropic(ctx, current, key, prompt, tools)
 	case ProviderGoogle:
-		return s.converseGoogle(current, key, prompt, tools)
+		return s.converseGoogle(ctx, current, key, prompt, tools)
 	}
-	return s.converseOpenAI(current, key, prompt, tools)
+	return s.converseOpenAI(ctx, current, key, prompt, tools)
 }
 
 // toolWrites maps a tool name to whether it changes something.
@@ -119,7 +120,7 @@ type openAIToolCall struct {
 	Arguments strings.Builder
 }
 
-func (s *Service) converseOpenAI(current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
+func (s *Service) converseOpenAI(ctx context.Context, current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
 	endpoint := s.endpoint(current.Provider, current.BaseURL)
 	messages := []map[string]any{{"role": "user", "content": prompt}}
 	writes := toolWrites(tools)
@@ -127,6 +128,9 @@ func (s *Service) converseOpenAI(current Settings, key string, prompt string, to
 	used := []string{}
 
 	for round := 0; round < maxToolRounds; round++ {
+		if err := ctx.Err(); err != nil {
+			return text.String(), used, err
+		}
 		body := map[string]any{"model": current.Model, "stream": true, "messages": messages}
 		if len(tools) > 0 {
 			declarations := make([]map[string]any, 0, len(tools))
@@ -146,7 +150,7 @@ func (s *Service) converseOpenAI(current Settings, key string, prompt string, to
 			return text.String(), used, err
 		}
 
-		request, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(encoded))
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
 		if err != nil {
 			return text.String(), used, err
 		}
@@ -251,7 +255,7 @@ type anthropicToolUse struct {
 	Input strings.Builder
 }
 
-func (s *Service) converseAnthropic(current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
+func (s *Service) converseAnthropic(ctx context.Context, current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
 	endpoint := s.endpoint(current.Provider, current.BaseURL)
 	messages := []any{map[string]any{"role": "user", "content": prompt}}
 	writes := toolWrites(tools)
@@ -259,6 +263,9 @@ func (s *Service) converseAnthropic(current Settings, key string, prompt string,
 	used := []string{}
 
 	for round := 0; round < maxToolRounds; round++ {
+		if err := ctx.Err(); err != nil {
+			return text.String(), used, err
+		}
 		body := map[string]any{
 			"model": current.Model, "max_tokens": 2048, "stream": true, "messages": messages,
 		}
@@ -276,7 +283,7 @@ func (s *Service) converseAnthropic(current Settings, key string, prompt string,
 			return text.String(), used, err
 		}
 
-		request, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(encoded))
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
 		if err != nil {
 			return text.String(), used, err
 		}
@@ -366,7 +373,7 @@ type googleCall struct {
 	Args map[string]any
 }
 
-func (s *Service) converseGoogle(current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
+func (s *Service) converseGoogle(ctx context.Context, current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
 	base := s.endpoint(current.Provider, current.BaseURL)
 	endpoint, err := url.Parse(base)
 	if err != nil {
@@ -384,6 +391,9 @@ func (s *Service) converseGoogle(current Settings, key string, prompt string, to
 	used := []string{}
 
 	for round := 0; round < maxToolRounds; round++ {
+		if err := ctx.Err(); err != nil {
+			return text.String(), used, err
+		}
 		body := map[string]any{"contents": contents}
 		if len(tools) > 0 {
 			declarations := make([]map[string]any, 0, len(tools))
@@ -399,7 +409,7 @@ func (s *Service) converseGoogle(current Settings, key string, prompt string, to
 			return text.String(), used, err
 		}
 
-		request, err := http.NewRequest(http.MethodPost, endpoint.String(), bytes.NewReader(encoded))
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(encoded))
 		if err != nil {
 			return text.String(), used, err
 		}

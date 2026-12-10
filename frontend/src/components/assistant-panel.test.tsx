@@ -24,6 +24,7 @@ vi.mock("../../bindings/locafy.dev/desktop/internal/assistant/service", () => ({
   SaveKey: vi.fn(),
   RemoveKey: vi.fn(),
   Ask: vi.fn(),
+  Stop: vi.fn(),
 }));
 
 const settings: Settings = {
@@ -63,6 +64,7 @@ beforeEach(() => {
     Provider: "anthropic",
     Model: "claude-test",
     Tools: null,
+    Stopped: false,
   });
 });
 
@@ -74,7 +76,7 @@ describe("AssistantPanel", () => {
   });
 
   it("grows the answer as the stream arrives and settles on the final text", async () => {
-    let finish: (answer: { Text: string; Provider: string; Model: string; Tools: string[] | null }) => void = () => {};
+    let finish: (answer: { Text: string; Provider: string; Model: string; Tools: string[] | null; Stopped: boolean }) => void = () => {};
     vi.mocked(AssistantService.Ask).mockReturnValue(
       new Promise((resolve) => {
         finish = resolve;
@@ -97,8 +99,47 @@ describe("AssistantPanel", () => {
     });
     expect(await screen.findByText("Hello")).toBeInTheDocument();
 
-    act(() => finish({ Text: "Hello there", Provider: "anthropic", Model: "claude-test", Tools: [] }));
+    act(() => finish({ Text: "Hello there", Provider: "anthropic", Model: "claude-test", Tools: [], Stopped: false }));
     await waitFor(() => expect(screen.getByText("Hello there")).toBeInTheDocument());
+  });
+
+  it("stops a running answer and keeps the part that arrived", async () => {
+    let finish: (answer: {
+      Text: string;
+      Provider: string;
+      Model: string;
+      Tools: string[] | null;
+      Stopped: boolean;
+    }) => void = () => {};
+    vi.mocked(AssistantService.Ask).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }) as ReturnType<typeof AssistantService.Ask>,
+    );
+    vi.mocked(AssistantService.Stop).mockResolvedValue(undefined);
+
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    fireEvent.change(screen.getByLabelText("Message the assistant"), {
+      target: { value: "Tell me a long story" },
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    fireEvent.click(await screen.findByLabelText("Stop"));
+    await waitFor(() => expect(AssistantService.Stop).toHaveBeenCalled());
+
+    act(() =>
+      finish({
+        Text: "Half an",
+        Provider: "anthropic",
+        Model: "claude-test",
+        Tools: [],
+        Stopped: true,
+      }),
+    );
+    await waitFor(() => expect(screen.getByText("Half an")).toBeInTheDocument());
+    expect(screen.getByText("Stopped by you.")).toBeInTheDocument();
   });
 
   it("reports a refusal from the engine instead of an empty answer", async () => {

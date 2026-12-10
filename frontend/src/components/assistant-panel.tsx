@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Events } from "@wailsio/runtime";
-import { Send, Settings2, Sparkles, Trash2, X } from "lucide-react";
+import { Send, Settings2, Sparkles, Square, Trash2, X } from "lucide-react";
 
 import * as AssistantService from "../../bindings/locafy.dev/desktop/internal/assistant/service";
 import type { Settings } from "../../bindings/locafy.dev/desktop/internal/assistant/models";
@@ -31,7 +31,7 @@ export function AssistantButton() {
   );
 }
 
-type Message = { role: "user" | "assistant"; text: string; tools?: string[] };
+type Message = { role: "user" | "assistant"; text: string; tools?: string[]; stopped?: boolean };
 
 /**
  * The assistant panel: one conversation, streamed as the provider produces it,
@@ -49,6 +49,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   const [keyDraft, setKeyDraft] = useState("");
   const [keyNotice, setKeyNotice] = useState("");
   const streaming = useRef(false);
+  const stopped = useRef(false);
 
   const settings = useQuery({
     queryKey: assistantSettingsKey,
@@ -155,9 +156,15 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
         const next = [...current];
         const last = next[next.length - 1];
         if (last?.role === "assistant")
-          next[next.length - 1] = { ...last, text: answer.Text, tools: answer.Tools ?? [] };
+          next[next.length - 1] = {
+            ...last,
+            text: answer.Text,
+            tools: answer.Tools ?? [],
+            stopped: answer.Stopped ?? false,
+          };
         return next;
       });
+      stopped.current = false;
       void queryClient.invalidateQueries({ queryKey: assistantSettingsKey });
     } catch (error) {
       setFailure((error as Error).message);
@@ -171,6 +178,15 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     } finally {
       streaming.current = false;
       setSending(false);
+    }
+  }
+
+  // Stop ends the provider request at once and keeps the text that arrived.
+  async function stop() {
+    try {
+      await AssistantService.Stop();
+    } catch {
+      // Nothing was running; the answer has already settled.
     }
   }
 
@@ -371,6 +387,9 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
                   Actions: {message.tools.join(", ")}
                 </p>
               )}
+              {message.stopped && (
+                <p className="mt-1 text-xs text-muted-foreground">Stopped by you.</p>
+              )}
             </div>
           ))}
           {failure && (
@@ -398,14 +417,20 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
                 }
               }}
             />
-            <Button
-              size="sm"
-              aria-label="Send"
-              disabled={sending || !prompt.trim()}
-              onClick={() => void send()}
-            >
-              <Send className="size-4" />
-            </Button>
+            {sending ? (
+              <Button size="sm" variant="secondary" aria-label="Stop" onClick={() => void stop()}>
+                <Square className="size-3" />
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                aria-label="Send"
+                disabled={!prompt.trim()}
+                onClick={() => void send()}
+              >
+                <Send className="size-4" />
+              </Button>
+            )}
           </div>
         </footer>
       </aside>

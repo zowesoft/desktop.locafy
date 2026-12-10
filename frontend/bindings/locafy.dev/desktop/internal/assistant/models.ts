@@ -13,6 +13,12 @@ export interface Answer {
      * Tools names the actions the assistant took, in order.
      */
     "Tools": string[] | null;
+
+    /**
+     * Stopped reports that the owner stopped this answer, so the text is
+     * partial and the request is not counted.
+     */
+    "Stopped": boolean;
 }
 
 /**

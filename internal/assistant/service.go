@@ -6,12 +6,14 @@
 package assistant
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"locafy.dev/desktop/internal/credentials"
@@ -38,6 +40,9 @@ var ErrNoKey = errors.New("no key is stored for this provider")
 
 // ErrNoModel means the settings name no model.
 var ErrNoModel = errors.New("choose a model for the assistant")
+
+// ErrNothingRunning means there is no answer to stop.
+var ErrNothingRunning = errors.New("no answer is running")
 
 // Settings is what the assistant needs to run. It never carries the key: only
 // whether one is stored, so the window cannot read the secret.
@@ -66,6 +71,9 @@ type Answer struct {
 	Model    string
 	// Tools names the actions the assistant took, in order.
 	Tools []string
+	// Stopped reports that the owner stopped this answer, so the text is
+	// partial and the request is not counted.
+	Stopped bool
 }
 
 // Service owns the assistant's settings, key, usage count and provider calls.
@@ -78,6 +86,9 @@ type Service struct {
 	// tools is the surface offered to the model: the same tools the MCP server
 	// and the CLI use. Writes are on by default.
 	tools ToolRunner
+	// cancel stops the answer that is running, if any.
+	mu     sync.Mutex
+	cancel context.CancelFunc
 }
 
 // NewService returns an assistant backed by database and the protected store.
@@ -92,6 +103,19 @@ func NewService(database *sql.DB, store credentials.Store, emit func(name string
 		client:   &http.Client{Timeout: 5 * time.Minute},
 		endpoint: resolveEndpoint,
 	}
+}
+
+// Stop cancels the answer that is running. The provider request and its stream
+// close, so a slow or expensive request does not keep billing.
+func (s *Service) Stop() error {
+	s.mu.Lock()
+	cancel := s.cancel
+	s.mu.Unlock()
+	if cancel == nil {
+		return ErrNothingRunning
+	}
+	cancel()
+	return nil
 }
 
 // SetTools gives the assistant a tool surface. Without one it answers in text
@@ -260,7 +284,24 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 	if s.tools != nil {
 		offered = s.tools.List()
 	}
-	reply, used, err := s.converse(current, key, text, offered)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	s.cancel = cancel
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		s.cancel = nil
+		s.mu.Unlock()
+	}()
+
+	reply, used, err := s.converse(ctx, current, key, text, offered)
+	if ctx.Err() != nil {
+		// A stopped answer keeps the text that arrived and is not counted: the
+		// owner asked for it to end, not for a result.
+		return Answer{Text: reply, Provider: current.Provider, Model: current.Model, Tools: used, Stopped: true}, nil
+	}
 	if err != nil {
 		return Answer{}, err
 	}

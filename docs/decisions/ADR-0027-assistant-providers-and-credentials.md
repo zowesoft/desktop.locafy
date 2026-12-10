@@ -79,6 +79,10 @@ still cannot pass itself off as the assistant or the window (ADR-0022).
 
 ## Consequences
 
+- An answer can be stopped while it runs: the provider request closes, the text
+  that arrived stays in the panel, and the request is not counted against the
+  daily limit.
+
 - A private key exists only inside the operating system's protected store; a
   copy of `locafy.db` is not a copy of the key.
 - Four providers mean four request shapes. They are kept behind one interface

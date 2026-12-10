@@ -74,3 +74,11 @@ export function SetTools(tools: $models.ToolRunner): $CancellablePromise<void> {
 export function Settings(): $CancellablePromise<$models.Settings> {
     return $Call.ByID(3619041790);
 }
+
+/**
+ * Stop cancels the answer that is running. The provider request and its stream
+ * close, so a slow or expensive request does not keep billing.
+ */
+export function Stop(): $CancellablePromise<void> {
+    return $Call.ByID(2294203643);
+}
