@@ -216,6 +216,10 @@ Checked against `internal/network/certs.go`, `proxy.go`, `environment.go` and
   OS-store browsers from Firefox's own store. The Domains tab also shows the
   reason the trust plan failed, so on Linux the instruction is visible instead of
   a disabled button with no explanation.
-- **Open.** macOS and Linux have not run the authority, the TLS listener or a
-  real browser against it. The per-platform evidence is listed in
-  `docs/FEATURES.md` under DESK-NET-001; Windows measurements are the table above.
+- **Open.** macOS and Linux now run the authority and the TLS listener in their
+  Go tests, named in CI run 48502754632 (2026-12-10): the leaf issued there
+  completes a handshake with a client that trusts only the generated authority,
+  and the revocation list is served. What those tests do not cover is a real
+  browser and the trust-store step on either system, and the Windows table above
+  is still the only measured revocation result. The per-platform evidence is
+  listed in `docs/FEATURES.md` under DESK-NET-001.

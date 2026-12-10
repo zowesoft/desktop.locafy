@@ -110,5 +110,9 @@ Checked against the code that shipped in `internal/network`, not against the pla
   portless application may hold a domain, and the route simply waits for a port.
   The earlier text claimed that case was refused. The port paragraph now names
   the 8080/8443 fallbacks that the code has had since the first bind attempt.
-- **Open.** macOS and Linux have not run the proxy or the TLS listener; the
-  per-platform evidence is listed in `docs/FEATURES.md` under DESK-NET-001.
+- **Open.** The proxy, the hostname table and the TLS listener now pass their
+  Go tests by name on Windows, macOS and Linux (CI run 48502754632, 2026-12-10),
+  but those tests bind ephemeral ports. The application itself has not been run
+  on macOS or Linux, so the 80/443 attempt, its 8080/8443 fallback and a browser
+  loading an assigned host are still unverified there. The per-platform evidence
+  is listed in `docs/FEATURES.md` under DESK-NET-001.
