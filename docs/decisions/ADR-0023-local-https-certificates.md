@@ -1,6 +1,6 @@
 # ADR-0023: Local HTTPS from a Locafy-generated certificate authority
 
-- **Status:** Proposed — implementation reviewed against the shipped code on 2026-11-26 (see the review at the end of this record); operator approval is outstanding
+- **Status:** Accepted — approved by the operator on 2026-12-10; implementation reviewed against the shipped code on 2026-11-26 (see the review at the end of this record)
 - **Date:** 2026-11-25
 - **Depends on:** ADR-0004 (local data model), ADR-0021 (in-process proxy)
 - **Affects:** DESK-NET-001
