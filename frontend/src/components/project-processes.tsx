@@ -138,8 +138,8 @@ export function ProjectProcesses({ projectID }: { projectID: string }) {
       )}
 
       <p className="text-xs text-muted-foreground">
-        CPU is the process tree&apos;s share of every core. Service engines are listed with their
-        identifier and port; their usage is not measured.
+        CPU is the process tree&apos;s share of every core. Applications and service engines are both
+        measured; a row shows a dash until its first reading arrives.
       </p>
     </>
   );

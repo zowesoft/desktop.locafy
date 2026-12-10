@@ -72,8 +72,11 @@ type liveService struct {
 	healthStopped chan struct{}
 	pid           int
 	lines         []string
-	exited        bool
-	stopped       bool
+	// usage is the last measured CPU and memory of the engine's tree, filled
+	// by the health ticker at the same rate the application sampler uses.
+	usage   Usage
+	exited  bool
+	stopped bool
 	// prepared records that the project's database has been offered to the
 	// cluster once this process reached the port.
 	prepared bool
@@ -91,6 +94,9 @@ type Supervisor struct {
 
 	mu   sync.Mutex
 	runs map[string]*liveService
+	// cpuBaseline holds each engine tree's last CPU sample for the usage
+	// delta, keyed by the tree's root pid.
+	cpuBaseline map[int]cpuTimes
 	// lastOutput keeps what a process said before it exited, so a failed start
 	// can be read in the interface after the process is gone. Cleared when the
 	// next run starts.
@@ -104,10 +110,11 @@ type Supervisor struct {
 // nil in tests.
 func NewSupervisor(database *sql.DB, emit func(string, any)) *Supervisor {
 	supervisor := &Supervisor{
-		database:   database,
-		emit:       emit,
-		runs:       map[string]*liveService{},
-		lastOutput: map[string][]string{},
+		database:    database,
+		emit:        emit,
+		runs:        map[string]*liveService{},
+		lastOutput:  map[string][]string{},
+		cpuBaseline: map[int]cpuTimes{},
 	}
 	supervisor.reconcile()
 	return supervisor
@@ -289,7 +296,10 @@ func (s *Supervisor) finish(id string, live *liveService, status, message string
 	output := append([]string(nil), live.lines...)
 	s.lastOutput[id] = output
 	delete(s.runs, id)
+	root := live.pid
 	s.mu.Unlock()
+	// A pid can be reused, so its baseline does not outlive the run.
+	s.dropUsageBaseline(root)
 
 	// The health ticker is stopped and waited for before the terminal state is
 	// written, so a reading already in flight cannot land after the clear.
@@ -436,6 +446,9 @@ func (s *Supervisor) trackHealth(id string, live *liveService, service Instance)
 		case <-live.healthStop:
 			return
 		case <-ticker.C:
+			// The engine's tree is measured on the same tick as its health, so
+			// the Processes tab shows a service's figures like an application's.
+			s.recordUsage(id, live, live.pid)
 			health := HealthHealthy
 			detail := healthDetail(service)
 			if err := healthProbe(service.Port); err != nil {

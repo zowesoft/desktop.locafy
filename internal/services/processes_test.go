@@ -17,6 +17,9 @@ func TestProcessesListsEveryProjectWhenNoneIsGiven(t *testing.T) {
 		t.Fatalf("create second project: %v", err)
 	}
 	second := create(t, database, root, secondProject, "second")
+	// Built after the instances exist, so its startup reconcile leaves them
+	// alone, and before the running marks, which it would otherwise clear.
+	supervisor := NewSupervisor(database, nil)
 
 	if _, err := database.Exec(`UPDATE services SET status = ?, pid = ? WHERE id = ?`, StatusRunning, 6001, first.ID); err != nil {
 		t.Fatalf("mark first running: %v", err)
@@ -25,7 +28,7 @@ func TestProcessesListsEveryProjectWhenNoneIsGiven(t *testing.T) {
 		t.Fatalf("mark second running: %v", err)
 	}
 
-	service := &Service{database: database}
+	service := &Service{database: database, supervisor: supervisor}
 	processes, err := service.Processes("")
 	if err != nil {
 		t.Fatalf("machine-wide processes: %v", err)
@@ -40,6 +43,10 @@ func TestProcessesListsTheServicesThatAreRunning(t *testing.T) {
 	running := create(t, database, root, projectID, "database")
 	create(t, database, root, projectID, "cache")
 
+	// Built before the running mark, because its startup reconcile clears a
+	// record left running by a previous session.
+	supervisor := NewSupervisor(database, nil)
+
 	// The lifecycle writes these fields; the test sets them directly so no
 	// engine has to run.
 	started := time.Now().UTC().Format(time.RFC3339)
@@ -48,7 +55,7 @@ func TestProcessesListsTheServicesThatAreRunning(t *testing.T) {
 		t.Fatalf("mark running: %v", err)
 	}
 
-	service := &Service{database: database}
+	service := &Service{database: database, supervisor: supervisor}
 	processes, err := service.Processes(projectID)
 	if err != nil {
 		t.Fatalf("processes: %v", err)

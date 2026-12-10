@@ -40,7 +40,7 @@ func (s *Service) Processes(projectID string) ([]Process, error) {
 		if instance.PID == nil || *instance.PID <= 0 {
 			continue
 		}
-		processes = append(processes, Process{
+		row := Process{
 			ID:        instance.ID,
 			Name:      instance.Name,
 			Kind:      KindService,
@@ -49,9 +49,26 @@ func (s *Service) Processes(projectID string) ([]Process, error) {
 			Port:      instance.Port,
 			StartedAt: instance.StartedAt,
 			Health:    instance.Health,
-		})
+		}
+		// The health ticker samples the engine's tree, so a service row carries
+		// real figures once the first reading has landed.
+		if usage, measured := s.usage(instance.ID); measured {
+			row.CPUPercent = usage.CPUPercent
+			row.MemoryBytes = usage.MemoryBytes
+			row.Measured = true
+		}
+		processes = append(processes, row)
 	}
 	return processes, nil
+}
+
+// usage is the last reading for one service, or false when nothing has been
+// sampled yet. A service with no supervisor wired has nothing to report.
+func (s *Service) usage(id string) (Usage, bool) {
+	if s.supervisor == nil {
+		return Usage{}, false
+	}
+	return s.supervisor.usageOf(id)
 }
 
 // processInstances reads the records a process list is built from. The
