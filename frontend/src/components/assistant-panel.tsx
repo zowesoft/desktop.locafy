@@ -214,9 +214,11 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
             <p className="truncate text-xs text-muted-foreground">
               {current
                 ? `${current.Provider} · ${current.Model || "no model chosen"}${
+                    // The count shows without a limit too, so the owner can see
+                    // today's use before choosing one.
                     current.DailyLimit > 0
                       ? ` · ${current.UsedToday} of ${current.DailyLimit} today`
-                      : ""
+                      : ` · ${current.UsedToday} today`
                   }`
                 : "Reading settings…"}
             </p>

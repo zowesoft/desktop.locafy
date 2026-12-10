@@ -75,6 +75,14 @@ describe("AssistantPanel", () => {
     expect(await screen.findByText("anthropic · claude-test · 3 of 20 today")).toBeInTheDocument();
   });
 
+  it("shows today's count when no limit is set", async () => {
+    vi.mocked(AssistantService.Settings).mockResolvedValue({ ...settings, DailyLimit: 0 });
+
+    renderPanel();
+
+    expect(await screen.findByText("anthropic · claude-test · 3 today")).toBeInTheDocument();
+  });
+
   it("grows the answer as the stream arrives and settles on the final text", async () => {
     let finish: (answer: { Text: string; Provider: string; Model: string; Tools: string[] | null; Stopped: boolean }) => void = () => {};
     vi.mocked(AssistantService.Ask).mockReturnValue(
