@@ -349,11 +349,11 @@ export function ApplicationsSection() {
                     variant="outline"
                     size="sm"
                     className="text-destructive hover:text-destructive"
-                    aria-label={`Remove ${app.Name}`}
+                    aria-label={`Delete ${app.Name}`}
                     disabled={app.Status === "running" || app.Status === "starting"}
                     onClick={() => setRemoving(app)}
                   >
-                    Remove
+                    Delete
                   </Button>
                   <Button
                     variant="outline"
@@ -1038,8 +1038,8 @@ function RemoveDialog({
   onSaved: () => void;
 }) {
   const remove = useMutation({
-    // Removal takes the record out of Locafy; the engine refuses a running
-    // application, and the project's files are never touched.
+    // Deleting takes the record and its dependency links out of Locafy. The
+    // engine stops the application first, and its folder is never touched.
     mutationFn: () => ApplicationsService.Remove(app.ID),
     onSuccess: onSaved,
   });
@@ -1048,16 +1048,17 @@ function RemoveDialog({
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Remove {app.Name}</DialogTitle>
+          <DialogTitle>Delete {app.Name}?</DialogTitle>
           <DialogDescription>
-            The record and its dependency edges go away. The folder and its files stay exactly as
-            they are.
+            The application's Locafy record and its dependency links go away, and it is stopped
+            first if it runs. Its files stay exactly as they are in {" "}
+            <span className="font-mono text-foreground">{app.Directory}</span>.
           </DialogDescription>
         </DialogHeader>
 
         {remove.error && (
           <p role="alert" className="text-sm text-destructive">
-            Could not remove the application: {String(remove.error)}
+            Could not delete the application: {String(remove.error)}
           </p>
         )}
 
@@ -1071,7 +1072,7 @@ function RemoveDialog({
             disabled={remove.isPending}
             onClick={() => remove.mutate()}
           >
-            {remove.isPending ? "Removing…" : "Remove"}
+            {remove.isPending ? "Deleting…" : "Delete"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity as ActivityIcon,
@@ -16,10 +17,11 @@ import {
   Server,
   Square,
   TerminalSquare,
+  Trash2,
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { Link, NavLink, Outlet, useOutletContext, useParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
 
 import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
@@ -36,7 +38,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ActivityActor } from "@/components/activity-actor";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useProjects } from "@/lib/projects-query";
+import { DeleteProjectDialog } from "@/components/delete-project-dialog";
+import { projectsKey, useProjects } from "@/lib/projects-query";
 import { useMachineStatus } from "@/lib/usage-query";
 import { cn } from "@/lib/utils";
 import { ApplicationsSection } from "./applications";
@@ -316,6 +319,8 @@ function HealthChip({
 export function ProjectOverview() {
   const project = useOutletContext<Project>();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [deleting, setDeleting] = useState(false);
 
   const applications = useQuery({
     queryKey: ["applications", project.ID],
@@ -707,12 +712,34 @@ export function ProjectOverview() {
               </dl>
               <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
                 <CheckCircle2 className="size-3.5 text-success" aria-hidden />
-                Removing the project from Locafy never deletes this folder.
+                Deleting the project from Locafy never deletes this folder.
               </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3 text-destructive hover:text-destructive"
+                onClick={() => setDeleting(true)}
+              >
+                <Trash2 /> Delete project
+              </Button>
             </CardContent>
           </Card>
         </div>
       </div>
+
+      {deleting && (
+        <DeleteProjectDialog
+          project={project}
+          open
+          onClose={() => setDeleting(false)}
+          onDeleted={() => {
+            setDeleting(false);
+            void queryClient.invalidateQueries({ queryKey: projectsKey });
+            void queryClient.invalidateQueries({ queryKey: notificationsKey });
+            navigate("/projects");
+          }}
+        />
+      )}
     </div>
   );
 }

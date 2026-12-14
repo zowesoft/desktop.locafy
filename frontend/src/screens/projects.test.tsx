@@ -9,6 +9,7 @@ import * as DialogsService from "../../bindings/locafy.dev/desktop/internal/dial
 import * as ApplicationsService from "../../bindings/locafy.dev/desktop/internal/applications/service";
 import * as ProjectsService from "../../bindings/locafy.dev/desktop/internal/projects/service";
 import type { Project } from "../../bindings/locafy.dev/desktop/internal/projects/models";
+import { Actor } from "../../bindings/locafy.dev/desktop/internal/activity/models";
 import type { Application } from "../../bindings/locafy.dev/desktop/internal/applications/models";
 import { notificationsKey } from "@/components/top-bar-status";
 import { ProjectsScreen } from "./projects";
@@ -37,6 +38,7 @@ vi.mock("../../bindings/locafy.dev/desktop/internal/projects/service", () => ({
   Rename: vi.fn(),
   ChangeRoot: vi.fn(),
   Remove: vi.fn(),
+  RemoveWithFiles: vi.fn(),
   WorkspaceDir: vi.fn(),
   SetWorkspaceDir: vi.fn(),
   ScanFolder: vi.fn(),
@@ -332,7 +334,7 @@ describe("ProjectsScreen", () => {
     expect(screen.queryByRole("button", { name: /Browse/ })).toBeNull();
   });
 
-  it("explains that removing a project leaves its files alone", async () => {
+  it("asks before deleting and keeps the folder unless it is chosen", async () => {
     const user = userEvent.setup();
     vi.mocked(ProjectsService.List).mockResolvedValue([project()]);
     vi.mocked(ProjectsService.Remove).mockResolvedValue(undefined);
@@ -340,14 +342,52 @@ describe("ProjectsScreen", () => {
     renderWithQuery(<ProjectsScreen />);
 
     await user.click(await screen.findByRole("button", { name: "More for Etugora" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
 
-    expect(await screen.findByText("Remove Etugora?")).toBeInTheDocument();
-    expect(screen.getByText(/nothing is deleted/i)).toBeInTheDocument();
+    expect(await screen.findByText("Delete Etugora?")).toBeInTheDocument();
+    expect(screen.getByText(/domains it holds are released/i)).toBeInTheDocument();
+    // A managed project may also lose the folder it owns.
+    expect(screen.getByLabelText("Also delete the folder")).not.toBeChecked();
 
-    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
 
-    expect(ProjectsService.Remove).toHaveBeenCalledWith("p1");
+    await waitFor(() => expect(ProjectsService.Remove).toHaveBeenCalledWith("p1"));
+    expect(ProjectsService.RemoveWithFiles).not.toHaveBeenCalled();
+  });
+
+  it("deletes a managed project's folder only when the operator asks", async () => {
+    const user = userEvent.setup();
+    vi.mocked(ProjectsService.List).mockResolvedValue([project()]);
+    vi.mocked(ProjectsService.RemoveWithFiles).mockResolvedValue(undefined);
+
+    renderWithQuery(<ProjectsScreen />);
+
+    await user.click(await screen.findByRole("button", { name: "More for Etugora" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(await screen.findByLabelText("Also delete the folder"));
+
+    expect(screen.getByText(/cannot be undone/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete project and folder" }));
+
+    await waitFor(() =>
+      expect(ProjectsService.RemoveWithFiles).toHaveBeenCalledWith(Actor.ActorUser, "p1"),
+    );
+  });
+
+  it("offers no folder option for a linked project", async () => {
+    const user = userEvent.setup();
+    vi.mocked(ProjectsService.List).mockResolvedValue([
+      project({ ID: "p2", Name: "checkout", Kind: "linked", RootPath: "D:\\work\\checkout" }),
+    ]);
+
+    renderWithQuery(<ProjectsScreen />);
+
+    await user.click(await screen.findByRole("button", { name: "More for checkout" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+
+    expect(await screen.findByText("Delete checkout?")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Also delete the folder")).toBeNull();
+    expect(screen.getByText(/folder always stays/i)).toBeInTheDocument();
   });
 
   it("renames without touching the folder", async () => {

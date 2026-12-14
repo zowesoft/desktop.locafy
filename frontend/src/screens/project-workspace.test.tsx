@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,8 @@ vi.mock("../../bindings/locafy.dev/desktop/internal/projects/service", () => ({
   List: vi.fn(),
   Activity: vi.fn(),
   OpenFolder: vi.fn(),
+  Remove: vi.fn(),
+  RemoveWithFiles: vi.fn(),
   OverrideStatus: vi.fn(),
   SetOverrideFile: vi.fn(),
 }));
@@ -206,6 +208,23 @@ describe("ProjectWorkspace", () => {
     expect(screen.getByText("Project details")).toBeInTheDocument();
     expect(screen.getByText(/Locafy created this folder/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("deletes the project after asking, and only offers the folder when managed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(ProjectsService.Remove).mockResolvedValue(undefined);
+
+    const router = renderAt("/projects/p1");
+
+    await user.click(await screen.findByRole("button", { name: "Delete project" }));
+
+    expect(await screen.findByText("Delete Etugora?")).toBeInTheDocument();
+    expect(screen.getByLabelText("Also delete the folder")).not.toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(ProjectsService.Remove).toHaveBeenCalledWith("p1"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/projects"));
   });
 
   it("summarizes the project's applications and machine state", async () => {

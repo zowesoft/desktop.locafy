@@ -472,7 +472,7 @@ describe("ApplicationsSection", () => {
     });
   });
 
-  it("removes an application after confirmation", async () => {
+  it("deletes an application after confirmation", async () => {
     const user = userEvent.setup();
     vi.mocked(ApplicationsService.List).mockResolvedValue([
       application({ ID: "a1", Name: "API" }),
@@ -480,8 +480,12 @@ describe("ApplicationsSection", () => {
 
     renderAt("/projects/p1/applications");
 
-    await user.click(await screen.findByRole("button", { name: "Remove API" }));
-    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Delete API" }));
+
+    expect(await screen.findByText("Delete API?")).toBeInTheDocument();
+    expect(screen.getByText(/files stay exactly as they are/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
 
     await waitFor(() => {
       expect(ApplicationsService.Remove).toHaveBeenCalledWith("a1");

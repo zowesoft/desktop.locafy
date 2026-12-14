@@ -6,21 +6,12 @@ import { Link } from "react-router-dom";
 import * as DialogsService from "../../bindings/locafy.dev/desktop/internal/dialogs/service";
 import * as ProjectsService from "../../bindings/locafy.dev/desktop/internal/projects/service";
 import type { Project } from "../../bindings/locafy.dev/desktop/internal/projects/models";
+import { DeleteProjectDialog } from "@/components/delete-project-dialog";
 import { LifecycleBadge } from "@/components/lifecycle-badge";
 import { notificationsKey } from "@/components/top-bar-status";
 import { useProjectLifecycles } from "@/lib/lifecycle-query";
 import { ScaffoldForm } from "@/components/scaffold-form";
 import { ImportDialog } from "./projects-import";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -146,11 +137,6 @@ export function ProjectsScreen() {
       ProjectsService.ChangeRoot(id, path),
     onSuccess: refresh,
   });
-  const remove = useMutation({
-    mutationFn: (id: string) => ProjectsService.Remove(id),
-    onSuccess: refresh,
-  });
-
   const rows = projects.data ?? [];
   const lifecycles = useProjectLifecycles();
   const stateOf = (project: Project) => lifecycles.data?.[project.ID] ?? project.LifecycleState;
@@ -165,7 +151,7 @@ export function ProjectsScreen() {
   const lifecycleCount = (state: string) =>
     rows.filter((project) => stateOf(project) === state).length;
 
-  const busy = create.isPending || link.isPending || rename.isPending || changeRoot.isPending || remove.isPending;
+  const busy = create.isPending || link.isPending || rename.isPending || changeRoot.isPending;
 
   const open = (next: Editing, initial = "") => {
     setEditing(next);
@@ -222,9 +208,6 @@ export function ProjectsScreen() {
           { id: editing.project.ID, path: trimmed },
           { onSuccess: close, onError: failed },
         );
-        break;
-      case "remove":
-        remove.mutate(editing.project.ID, { onSuccess: close, onError: failed });
         break;
     }
   };
@@ -374,7 +357,7 @@ export function ProjectsScreen() {
                           variant="destructive"
                           onClick={() => open({ kind: "remove", project })}
                         >
-                          <Trash2 /> Remove
+                          <Trash2 /> Delete
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -404,7 +387,7 @@ export function ProjectsScreen() {
 
       {workspace.data && (
         <p className="mt-4 text-xs text-muted-foreground">
-          New projects are created in <span className="font-mono">{workspace.data}</span>. Remove
+                      New projects are created in <span className="font-mono">{workspace.data}</span>. Delete
           only takes a project out of Locafy — its folder and files stay where they are.
         </p>
       )}
@@ -566,32 +549,17 @@ export function ProjectsScreen() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
-        open={editing?.kind === "remove"}
-        onOpenChange={(next) => !next && close()}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Remove {editing?.kind === "remove" ? editing.project.Name : "project"}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              The project leaves Locafy. Its folder and files stay on disk — nothing is deleted.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {failure && (
-            <p role="alert" className="text-sm text-destructive">
-              {failure}
-            </p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction disabled={busy} onClick={submit}>
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {editing?.kind === "remove" && (
+        <DeleteProjectDialog
+          project={editing.project}
+          open
+          onClose={close}
+          onDeleted={() => {
+            close();
+            refresh();
+          }}
+        />
+      )}
 
       <ImportDialog
         open={editing?.kind === "import"}
