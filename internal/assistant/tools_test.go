@@ -44,14 +44,19 @@ func TestTheAssistantRunsTheToolsTheModelAsksFor(t *testing.T) {
 		toolResult string
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
 		var body struct {
 			Tools    []map[string]any `json:"tools"`
 			Messages []map[string]any `json:"messages"`
+			Stream   bool             `json:"stream"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode request: %v", err)
 			return
+		}
+		// Only the answer's rounds are counted; the follow-up request is not
+		// one of them.
+		if body.Stream {
+			requests++
 		}
 		if len(body.Tools) == 1 {
 			function, _ := body.Tools[0]["function"].(map[string]any)

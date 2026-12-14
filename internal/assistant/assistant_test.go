@@ -1,9 +1,11 @@
 package assistant
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -70,11 +72,15 @@ func newAssistant(t *testing.T, endpoint string) (*Service, memoryStore, *[]stri
 func TestAnthropicStreamsItsAnswer(t *testing.T) {
 	var seenAuth, seenVersion, seenModel string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenAuth = r.Header.Get("x-api-key")
-		seenVersion = r.Header.Get("anthropic-version")
 		body := make([]byte, r.ContentLength)
 		_, _ = r.Body.Read(body)
-		seenModel = string(body)
+		// Only the answer is streamed; the follow-up request that comes after
+		// it is a plain call and is not what this test checks.
+		if strings.Contains(string(body), `"stream":true`) {
+			seenAuth = r.Header.Get("x-api-key")
+			seenVersion = r.Header.Get("anthropic-version")
+			seenModel = string(body)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n")
 		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\n")
@@ -166,8 +172,11 @@ func TestCompatibleEndpointUsesTheBaseURL(t *testing.T) {
 func TestGoogleUsesItsStreamPathAndKey(t *testing.T) {
 	var seenPath, seenQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenPath = r.URL.Path
-		seenQuery = r.URL.RawQuery
+		// The answer streams; the follow-up request that follows it does not.
+		if r.URL.Query().Get("alt") == "sse" {
+			seenPath = r.URL.Path
+			seenQuery = r.URL.RawQuery
+		}
 		fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gem\"},{\"text\":\"ini\"}]}}]}\n\n")
 	}))
 	defer server.Close()
@@ -333,10 +342,17 @@ func TestAnHTTPRefusalCarriesTheStatusAndBody(t *testing.T) {
 	}
 }
 
-func TestAnAnswerOffersFollowUpsTheAssistantCanAnswer(t *testing.T) {
+func TestFollowUpsComeFromTheProvidersOwnAnswer(t *testing.T) {
+	var askedForSuggestions string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Done\"}}]}\n\n")
-		fmt.Fprint(w, "data: [DONE]\n\n")
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"stream":true`)) {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"There are 4 projects, all stopped.\"}}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		askedForSuggestions = string(body)
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"[\"Which project is running?\",\"Show the logs for Etugora.\",\"Start a project?\"]"}}]}`)
 	}))
 	defer server.Close()
 
@@ -347,31 +363,65 @@ func TestAnAnswerOffersFollowUpsTheAssistantCanAnswer(t *testing.T) {
 	if err := service.SaveKey(ProviderOpenAI, "sk-test"); err != nil {
 		t.Fatalf("save key: %v", err)
 	}
-	service.SetTools(&stubTools{})
 
-	answer, err := service.Ask("is anything running?")
+	answer, err := service.Ask("list the projects")
 	if err != nil {
 		t.Fatalf("ask: %v", err)
 	}
-	if len(answer.Suggestions) == 0 {
-		t.Fatal("the answer offers no follow-up, so the panel has no button to show")
+	if got := strings.Join(answer.Suggestions, " | "); got != "Which project is running? | Show the logs for Etugora. | Start a project?" {
+		t.Fatalf("suggestions = %q, want the three the provider gave", got)
 	}
-	for _, suggestion := range answer.Suggestions {
-		if strings.TrimSpace(suggestion) == "" {
-			t.Fatalf("suggestions = %q, want no blank button", answer.Suggestions)
-		}
+	// The extra request carries the answer, so the suggestions fit it.
+	if !strings.Contains(askedForSuggestions, "There are 4 projects, all stopped.") {
+		t.Fatalf("suggestion request = %q, want it to carry the answer", askedForSuggestions)
 	}
 }
 
-func TestFollowUpsNameOnlyWhatTheTurnCanServe(t *testing.T) {
-	withRead := []Tool{{Name: "locafy_list_projects"}, {Name: "locafy_start_project", Write: true}}
-	if got := followUps(nil, withRead); len(got) == 0 {
-		t.Fatal("no follow-up without a tool use")
+func TestAFailedSuggestionLeavesTheAnswerAlone(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"stream":true`)) {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Done\"}}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	service, _, _ := newAssistant(t, server.URL+"/chat/completions")
+	if _, err := service.SaveSettings(Settings{Provider: ProviderOpenAI, Model: "gpt-test"}); err != nil {
+		t.Fatalf("save settings: %v", err)
 	}
-	if got := followUps([]string{"locafy_start_project"}, withRead); len(got) == 0 {
-		t.Fatal("no follow-up after a tool use")
+	if err := service.SaveKey(ProviderOpenAI, "sk-test"); err != nil {
+		t.Fatalf("save key: %v", err)
 	}
-	if got := followUps(nil, nil); len(got) != 1 || !strings.Contains(got[0], "can you do") {
-		t.Fatalf("follow-ups without tools = %q, want only what the assistant can answer", got)
+
+	answer, err := service.Ask("hi")
+	if err != nil {
+		t.Fatalf("ask: %v, want the answer even when the follow-ups fail", err)
+	}
+	if answer.Text != "Done" || len(answer.Suggestions) != 0 {
+		t.Fatalf("answer = %q %q, want the text and no buttons", answer.Text, answer.Suggestions)
+	}
+}
+
+func TestParseSuggestionsKeepsShortUniqueQuestions(t *testing.T) {
+	got := parseSuggestions("Here you go:\n[" + strings.Join([]string{
+		`"What is running?"`,
+		`"What is running?"`,
+		`"Restart the API?"`,
+	}, ",") + "]")
+	if strings.Join(got, " | ") != "What is running? | Restart the API?" {
+		t.Fatalf("suggestions = %q, want the questions once each", got)
+	}
+
+	plain := parseSuggestions("Sure:\n- Is the proxy up?\n* Anything else?\nnot a question")
+	if strings.Join(plain, " | ") != "Is the proxy up? | Anything else?" {
+		t.Fatalf("suggestions from lines = %q, want the questions only", plain)
+	}
+
+	if got := parseSuggestions("no questions here"); got != nil {
+		t.Fatalf("suggestions = %q, want none", got)
 	}
 }

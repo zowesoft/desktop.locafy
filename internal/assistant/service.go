@@ -313,32 +313,14 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 	}
 
 	return Answer{
-		Text:        reply,
-		Provider:    current.Provider,
-		Model:       current.Model,
-		Tools:       used,
-		Suggestions: followUps(used, offered),
+		Text:     reply,
+		Provider: current.Provider,
+		Model:    current.Model,
+		Tools:    used,
+		// The follow-ups follow this answer, so they come from the model that
+		// wrote it. A failure here leaves the answer alone and shows no button.
+		Suggestions: s.suggestions(ctx, current, key, text, reply),
 	}, nil
-}
-
-// followUps names what the owner may ask next, using only what this turn did
-// and the tools the assistant offers. A suggestion is a question the assistant
-// can answer, so a click never leads to a request it cannot serve.
-func followUps(used []string, offered []Tool) []string {
-	canRead := false
-	for _, tool := range offered {
-		if tool.Name == "locafy_list_projects" {
-			canRead = true
-		}
-	}
-
-	if len(used) > 0 {
-		return []string{"What is running now?", "Show me what changed."}
-	}
-	if canRead {
-		return []string{"What is running now?", "Which projects do I have?"}
-	}
-	return []string{"What can you do here?"}
 }
 
 // resolveEndpoint turns the operator's base URL into the address to call. An
