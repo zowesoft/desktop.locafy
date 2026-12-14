@@ -20,14 +20,14 @@ const maxToolRounds = 6
 // converse asks the chosen provider, runs the tools it asks for, and asks again
 // until it answers in text. Every piece of text is emitted as it arrives and
 // every tool call is announced, so the panel can show what was done.
-func (s *Service) converse(ctx context.Context, current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
+func (s *Service) converse(ctx context.Context, current Settings, key string, turns []Turn, tools []Tool) (string, []string, error) {
 	switch current.Provider {
 	case ProviderAnthropic:
-		return s.converseAnthropic(ctx, current, key, prompt, tools)
+		return s.converseAnthropic(ctx, current, key, turns, tools)
 	case ProviderGoogle:
-		return s.converseGoogle(ctx, current, key, prompt, tools)
+		return s.converseGoogle(ctx, current, key, turns, tools)
 	}
-	return s.converseOpenAI(ctx, current, key, prompt, tools)
+	return s.converseOpenAI(ctx, current, key, turns, tools)
 }
 
 // toolWrites maps a tool name to whether it changes something.
@@ -120,9 +120,15 @@ type openAIToolCall struct {
 	Arguments strings.Builder
 }
 
-func (s *Service) converseOpenAI(ctx context.Context, current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
+func (s *Service) converseOpenAI(ctx context.Context, current Settings, key string, turns []Turn, tools []Tool) (string, []string, error) {
 	endpoint := s.endpoint(current.Provider, current.BaseURL)
-	messages := []map[string]any{{"role": "user", "content": prompt}}
+	messages := make([]map[string]any, 0, len(turns)*2)
+	for _, turn := range turns {
+		messages = append(messages, map[string]any{"role": "user", "content": turn.Question})
+		if turn.Answer != "" {
+			messages = append(messages, map[string]any{"role": "assistant", "content": turn.Answer})
+		}
+	}
 	writes := toolWrites(tools)
 	var text strings.Builder
 	used := []string{}
@@ -255,9 +261,15 @@ type anthropicToolUse struct {
 	Input strings.Builder
 }
 
-func (s *Service) converseAnthropic(ctx context.Context, current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
+func (s *Service) converseAnthropic(ctx context.Context, current Settings, key string, turns []Turn, tools []Tool) (string, []string, error) {
 	endpoint := s.endpoint(current.Provider, current.BaseURL)
-	messages := []any{map[string]any{"role": "user", "content": prompt}}
+	messages := make([]any, 0, len(turns)*2)
+	for _, turn := range turns {
+		messages = append(messages, map[string]any{"role": "user", "content": turn.Question})
+		if turn.Answer != "" {
+			messages = append(messages, map[string]any{"role": "assistant", "content": turn.Answer})
+		}
+	}
 	writes := toolWrites(tools)
 	var text strings.Builder
 	used := []string{}
@@ -373,7 +385,7 @@ type googleCall struct {
 	Args map[string]any
 }
 
-func (s *Service) converseGoogle(ctx context.Context, current Settings, key string, prompt string, tools []Tool) (string, []string, error) {
+func (s *Service) converseGoogle(ctx context.Context, current Settings, key string, turns []Turn, tools []Tool) (string, []string, error) {
 	base := s.endpoint(current.Provider, current.BaseURL)
 	endpoint, err := url.Parse(base)
 	if err != nil {
@@ -385,7 +397,17 @@ func (s *Service) converseGoogle(ctx context.Context, current Settings, key stri
 	query.Set("key", key)
 	endpoint.RawQuery = query.Encode()
 
-	contents := []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": prompt}}}}
+	contents := make([]any, 0, len(turns)*2)
+	for _, turn := range turns {
+		contents = append(contents, map[string]any{
+			"role": "user", "parts": []any{map[string]any{"text": turn.Question}},
+		})
+		if turn.Answer != "" {
+			contents = append(contents, map[string]any{
+				"role": "model", "parts": []any{map[string]any{"text": turn.Answer}},
+			})
+		}
+	}
 	writes := toolWrites(tools)
 	var text strings.Builder
 	used := []string{}

@@ -92,6 +92,10 @@ type Service struct {
 	// cancel stops the answer that is running, if any.
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	// history is the chat so far, kept in memory for this run. Each question
+	// carries the recent turns, so the assistant can follow the conversation.
+	historyMu sync.Mutex
+	history   []Turn
 }
 
 // NewService returns an assistant backed by database and the protected store.
@@ -299,7 +303,7 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 		s.mu.Unlock()
 	}()
 
-	reply, used, err := s.converse(ctx, current, key, text, offered)
+	reply, used, err := s.converse(ctx, current, key, historyFor(s.past(), text), offered)
 	if ctx.Err() != nil {
 		// A stopped answer keeps the text that arrived and is not counted: the
 		// owner asked for it to end, not for a result.
@@ -311,6 +315,8 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 	if err := s.countRequest(); err != nil {
 		return Answer{}, err
 	}
+	// Only a finished answer joins the chat; a stopped one is partial.
+	s.remember(text, reply)
 
 	return Answer{
 		Text:     reply,

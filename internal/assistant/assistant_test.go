@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"locafy.dev/desktop/internal/credentials"
@@ -423,5 +424,79 @@ func TestParseSuggestionsKeepsShortUniqueQuestions(t *testing.T) {
 
 	if got := parseSuggestions("no questions here"); got != nil {
 		t.Fatalf("suggestions = %q, want none", got)
+	}
+}
+
+func TestTheNextQuestionCarriesTheChatSoFar(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		streamed [][]byte
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(body, []byte(`"stream":true`)) {
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"[]"}}]}`)
+			return
+		}
+		mu.Lock()
+		streamed = append(streamed, body)
+		count := len(streamed)
+		mu.Unlock()
+
+		answer := "I found four projects."
+		if count > 1 {
+			answer = "Etugora is the linked one."
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", answer)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	service, _, _ := newAssistant(t, server.URL)
+	if _, err := service.SaveSettings(Settings{Provider: ProviderOpenAI, Model: "gpt-test"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := service.SaveKey(ProviderOpenAI, "sk-test"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+
+	if _, err := service.Ask("how many projects are there?"); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if _, err := service.Ask("which one is linked?"); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(streamed) != 2 {
+		t.Fatalf("streamed requests = %d, want two questions", len(streamed))
+	}
+	second := string(streamed[1])
+	for _, want := range []string{"how many projects are there?", "I found four projects.", "which one is linked?"} {
+		if !strings.Contains(second, want) {
+			t.Fatalf("second request = %q, want it to carry %q", second, want)
+		}
+	}
+}
+
+func TestHistoryIsBoundedByCountAndSize(t *testing.T) {
+	past := []Turn{}
+	for index := 0; index < 20; index++ {
+		past = append(past, Turn{Question: fmt.Sprintf("q%d", index), Answer: "a"})
+	}
+	turns := historyFor(past, "now")
+	if len(turns) != maxHistoryTurns+1 {
+		t.Fatalf("turns = %d, want %d plus the new question", len(turns), maxHistoryTurns)
+	}
+	if turns[0].Question != "q10" || turns[len(turns)-1].Question != "now" {
+		t.Fatalf("turns = %q, want the newest past then the question", turns)
+	}
+
+	// One answer larger than the size cap is dropped, so a token cannot swallow
+	// the whole budget.
+	huge := []Turn{{Question: "old", Answer: strings.Repeat("x", maxHistoryChars+1)}, {Question: "new", Answer: "y"}}
+	if got := historyFor(huge, "now"); len(got) != 2 || got[0].Question != "new" {
+		t.Fatalf("turns = %q, want the oversized turn dropped", got)
 	}
 }
