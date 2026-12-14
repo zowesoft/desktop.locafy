@@ -28,6 +28,16 @@ export interface Answer {
 }
 
 /**
+ * Chat is one saved conversation. Active marks the chat the panel shows.
+ */
+export interface Chat {
+    "ID": string;
+    "Title": string;
+    "CreatedAt": string;
+    "Active": boolean;
+}
+
+/**
  * Message is one line of the saved chat, as the panel draws it.
  */
 export interface Message {

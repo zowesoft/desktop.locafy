@@ -8,6 +8,7 @@ export {
 
 export type {
     Answer,
+    Chat,
     Message,
     Provider,
     Settings,

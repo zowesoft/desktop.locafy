@@ -23,8 +23,15 @@ export function Ask(prompt: string): $CancellablePromise<$models.Answer> {
 }
 
 /**
- * History returns the saved chat, oldest first, so the panel shows it again
- * after a restart.
+ * Chats lists the saved chats, newest first, with the current one marked.
+ */
+export function Chats(): $CancellablePromise<$models.Chat[] | null> {
+    return $Call.ByID(426892666);
+}
+
+/**
+ * History returns the messages of the current chat, oldest first, so the panel
+ * shows it again after a restart.
  */
 export function History(): $CancellablePromise<$models.Message[] | null> {
     return $Call.ByID(2174936525);
@@ -39,10 +46,18 @@ export function KeyStored(provider: string): $CancellablePromise<boolean> {
 }
 
 /**
- * NewChat clears the saved chat, so the next question starts without context.
+ * NewChat starts a chat and makes it the current one. Empty chats are removed
+ * first, so clicking the button twice does not leave a trail of blank chats.
  */
-export function NewChat(): $CancellablePromise<void> {
+export function NewChat(): $CancellablePromise<$models.Chat> {
     return $Call.ByID(2879413181);
+}
+
+/**
+ * OpenChat makes id the current chat and returns its messages, oldest first.
+ */
+export function OpenChat(id: string): $CancellablePromise<$models.Message[] | null> {
+    return $Call.ByID(2688900257, id);
 }
 
 /**

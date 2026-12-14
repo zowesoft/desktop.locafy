@@ -14,6 +14,27 @@ import { AssistantMarkdown } from "./assistant-markdown";
 
 export const assistantSettingsKey = ["assistant", "settings"] as const;
 
+// toMessages turns saved messages into the panel's shape.
+function toMessages(
+  saved:
+    | {
+        Role: string;
+        Text: string;
+        Tools: string[] | null;
+        Suggestions: string[] | null;
+        Stopped: boolean;
+      }[]
+    | null,
+): Message[] {
+  return (saved ?? []).map((message) => ({
+    role: message.Role === "user" ? "user" : "assistant",
+    text: message.Text,
+    tools: message.Tools ?? [],
+    suggestions: message.Suggestions ?? [],
+    stopped: message.Stopped,
+  }));
+}
+
 /** The top bar's assistant button, which owns the panel's open state. */
 export function AssistantButton() {
   const [open, setOpen] = useState(false);
@@ -75,6 +96,12 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     enabled: open,
   });
 
+  const chats = useQuery({
+    queryKey: ["assistant", "chats"],
+    queryFn: () => AssistantService.Chats(),
+    enabled: open,
+  });
+
   const providers = useQuery({
     queryKey: ["assistant", "providers"],
     queryFn: () => AssistantService.Providers(),
@@ -95,15 +122,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     }
     if (!seeded.current && history.data) {
       seeded.current = true;
-      setMessages(
-        history.data.map((message) => ({
-          role: message.Role === "user" ? "user" : "assistant",
-          text: message.Text,
-          tools: message.Tools ?? [],
-          suggestions: message.Suggestions ?? [],
-          stopped: message.Stopped,
-        })),
-      );
+      setMessages(toMessages(history.data));
     }
   }, [open, history.data]);
 
@@ -143,8 +162,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     return () => off();
   }, []);
 
-  // A new chat clears the saved chat and the window, so the next question
-  // starts without context.
+  // A new chat opens an empty chat. The earlier chats stay in the picker.
   const newChat = useMutation({
     mutationFn: () => AssistantService.NewChat(),
     onSuccess: () => {
@@ -153,6 +171,20 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
       setFailure("");
       setFailedPrompt("");
       queryClient.setQueryData(["assistant", "history"], []);
+      void queryClient.invalidateQueries({ queryKey: ["assistant", "chats"] });
+    },
+  });
+
+  // Choosing an earlier chat puts its messages back on screen and makes it the
+  // chat the next question joins.
+  const openChat = useMutation({
+    mutationFn: (id: string) => AssistantService.OpenChat(id),
+    onSuccess: (saved) => {
+      seeded.current = true;
+      setMessages(toMessages(saved));
+      setFailure("");
+      setFailedPrompt("");
+      void queryClient.invalidateQueries({ queryKey: ["assistant", "chats"] });
     },
   });
 
@@ -220,7 +252,9 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
         return next;
       });
       stopped.current = false;
+      // The first question names the chat, so the picker reads it again.
       void queryClient.invalidateQueries({ queryKey: assistantSettingsKey });
+      void queryClient.invalidateQueries({ queryKey: ["assistant", "chats"] });
     } catch (error) {
       setFailure((error as Error).message);
       setFailedPrompt(text);
@@ -296,6 +330,29 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
           >
             <Settings2 className="size-4" />
           </Button>
+          <Button size="sm" variant="ghost" aria-label="Close the assistant" onClick={onClose}>
+            <X className="size-4" />
+          </Button>
+        </header>
+
+        <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+          <Label htmlFor="assistant-chat" className="sr-only">
+            Saved chats
+          </Label>
+          <select
+            id="assistant-chat"
+            aria-label="Saved chats"
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-card px-2 text-xs"
+            value={chats.data?.find((chat) => chat.Active)?.ID ?? ""}
+            disabled={sending || openChat.isPending}
+            onChange={(event) => openChat.mutate(event.target.value)}
+          >
+            {(chats.data ?? []).map((chat) => (
+              <option key={chat.ID} value={chat.ID}>
+                {chat.Title}
+              </option>
+            ))}
+          </select>
           <Button
             size="sm"
             variant="ghost"
@@ -305,10 +362,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
           >
             <MessageSquarePlus className="size-4" />
           </Button>
-          <Button size="sm" variant="ghost" aria-label="Close the assistant" onClick={onClose}>
-            <X className="size-4" />
-          </Button>
-        </header>
+        </div>
 
         {showSettings && draft && (
           <section className="space-y-3 border-b border-border bg-muted/20 px-4 py-3">

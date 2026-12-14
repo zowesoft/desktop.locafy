@@ -27,6 +27,8 @@ vi.mock("../../bindings/locafy.dev/desktop/internal/assistant/service", () => ({
   Stop: vi.fn(),
   History: vi.fn(),
   NewChat: vi.fn(),
+  Chats: vi.fn(),
+  OpenChat: vi.fn(),
 }));
 
 const settings: Settings = {
@@ -53,7 +55,16 @@ beforeEach(() => {
   handlers.clear();
   vi.mocked(AssistantService.Settings).mockResolvedValue(settings);
   vi.mocked(AssistantService.History).mockResolvedValue([]);
-  vi.mocked(AssistantService.NewChat).mockResolvedValue(undefined);
+  vi.mocked(AssistantService.Chats).mockResolvedValue([
+    { ID: "c1", Title: "New chat", CreatedAt: "2026-12-14T10:00:00Z", Active: true },
+  ]);
+  vi.mocked(AssistantService.OpenChat).mockResolvedValue([]);
+  vi.mocked(AssistantService.NewChat).mockResolvedValue({
+    ID: "c2",
+    Title: "New chat",
+    CreatedAt: "2026-12-14T11:00:00Z",
+    Active: true,
+  });
   vi.mocked(AssistantService.Providers).mockResolvedValue([
     {
       ID: "anthropic",
@@ -104,6 +115,31 @@ describe("AssistantPanel", () => {
     expect(await screen.findByText("There are four.")).toBeInTheDocument();
     expect(screen.getByText("Actions: locafy_list_projects")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Which one is linked?" })).toBeInTheDocument();
+  });
+
+  it("opens an earlier chat from the saved list", async () => {
+    vi.mocked(AssistantService.Chats).mockResolvedValue([
+      { ID: "c2", Title: "New chat", CreatedAt: "2026-12-14T11:00:00Z", Active: true },
+      { ID: "c1", Title: "an earlier question?", CreatedAt: "2026-12-14T10:00:00Z", Active: false },
+    ]);
+    vi.mocked(AssistantService.OpenChat).mockResolvedValue([
+      {
+        Role: "user",
+        Text: "an earlier question?",
+        Tools: null,
+        Suggestions: null,
+        Stopped: false,
+      },
+    ]);
+
+    renderPanel();
+
+    // Wait for the list of chats before choosing one.
+    await screen.findByRole("option", { name: "an earlier question?" });
+    fireEvent.change(screen.getByLabelText("Saved chats"), { target: { value: "c1" } });
+
+    await waitFor(() => expect(AssistantService.OpenChat).toHaveBeenCalledWith("c1"));
+    expect(await screen.findByText("an earlier question?", { selector: "p" })).toBeInTheDocument();
   });
 
   it("starts a new chat from the header", async () => {

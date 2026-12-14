@@ -568,6 +568,10 @@ func TestTheChatIsSavedAndUsedByANewService(t *testing.T) {
 
 func TestTheSavedChatIsCapped(t *testing.T) {
 	service := NewService(openDatabase(t), memoryStore{}, nil)
+	chatID, err := service.ensureChat()
+	if err != nil {
+		t.Fatalf("ensure chat: %v", err)
+	}
 
 	// More messages than the cap allows.
 	for index := 0; index < maxSavedMessages+25; index++ {
@@ -575,7 +579,7 @@ func TestTheSavedChatIsCapped(t *testing.T) {
 		if index%2 == 1 {
 			role = "assistant"
 		}
-		if err := service.record(role, fmt.Sprintf("message %d", index), nil, nil, true); err != nil {
+		if err := service.record(chatID, role, fmt.Sprintf("message %d", index), nil, nil, true); err != nil {
 			t.Fatalf("record: %v", err)
 		}
 	}
@@ -604,11 +608,10 @@ func TestTheSavedChatIsCapped(t *testing.T) {
 	}
 }
 
-func TestANewChatClearsTheSavedChat(t *testing.T) {
+func TestANewChatKeepsTheOldOneInThePicker(t *testing.T) {
 	seen := ""
 	server := askServer(t, "Done.", &seen)
-	store := memoryStore{}
-	service := NewService(openDatabase(t), store, nil)
+	service := NewService(openDatabase(t), memoryStore{}, nil)
 	service.endpoint = func(string, string) string { return server.URL }
 	if _, err := service.SaveSettings(Settings{Provider: ProviderOpenAI, Model: "gpt-test"}); err != nil {
 		t.Fatalf("save settings: %v", err)
@@ -620,8 +623,24 @@ func TestANewChatClearsTheSavedChat(t *testing.T) {
 	if _, err := service.Ask("an old question?"); err != nil {
 		t.Fatalf("ask: %v", err)
 	}
-	if err := service.NewChat(); err != nil {
+	chats, err := service.Chats()
+	if err != nil {
+		t.Fatalf("chats: %v", err)
+	}
+	if len(chats) != 1 || !chats[0].Active {
+		t.Fatalf("chats = %+v, want the one active chat", chats)
+	}
+	if chats[0].Title != "an old question?" {
+		t.Fatalf("title = %q, want the first question", chats[0].Title)
+	}
+	old := chats[0].ID
+
+	started, err := service.NewChat()
+	if err != nil {
 		t.Fatalf("new chat: %v", err)
+	}
+	if !started.Active || started.ID == old {
+		t.Fatalf("new chat = %+v, want a different active chat", started)
 	}
 
 	history, err := service.History()
@@ -629,14 +648,53 @@ func TestANewChatClearsTheSavedChat(t *testing.T) {
 		t.Fatalf("history: %v", err)
 	}
 	if len(history) != 0 {
-		t.Fatalf("history = %+v, want an empty chat", history)
+		t.Fatalf("history = %+v, want the new chat empty", history)
+	}
+
+	// Going back to the earlier chat shows its question and answer again, and
+	// its context is sent with the next question.
+	reopened, err := service.OpenChat(old)
+	if err != nil {
+		t.Fatalf("open chat: %v", err)
+	}
+	if len(reopened) != 2 || reopened[0].Text != "an old question?" {
+		t.Fatalf("reopened = %+v, want the saved exchange", reopened)
 	}
 
 	seen = ""
-	if _, err := service.Ask("a new question?"); err != nil {
-		t.Fatalf("ask after new chat: %v", err)
+	if _, err := service.Ask("a follow-up?"); err != nil {
+		t.Fatalf("ask: %v", err)
 	}
-	if strings.Contains(seen, "an old question?") {
-		t.Fatalf("request = %q, want the cleared chat not to be sent", seen)
+	if !strings.Contains(seen, "an old question?") || strings.Contains(seen, "a new question?") {
+		t.Fatalf("request = %q, want the reopened chat's context", seen)
+	}
+
+	chats, err = service.Chats()
+	if err != nil {
+		t.Fatalf("chats: %v", err)
+	}
+	if len(chats) != 2 {
+		t.Fatalf("chats = %+v, want both chats in the list", chats)
+	}
+}
+
+func TestTheNewChatButtonDoesNotPileUpEmptyChats(t *testing.T) {
+	service := NewService(openDatabase(t), memoryStore{}, nil)
+	if _, err := service.Chats(); err != nil {
+		t.Fatalf("chats: %v", err)
+	}
+
+	for attempt := 0; attempt < 3; attempt++ {
+		if _, err := service.NewChat(); err != nil {
+			t.Fatalf("new chat: %v", err)
+		}
+	}
+
+	chats, err := service.Chats()
+	if err != nil {
+		t.Fatalf("chats: %v", err)
+	}
+	if len(chats) != 1 {
+		t.Fatalf("chats = %+v, want one empty chat", chats)
 	}
 }

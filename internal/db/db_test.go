@@ -68,6 +68,61 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	}
 }
 
+// Messages saved before chats existed must join a chat, or the upgrade looks
+// like a lost conversation.
+func TestChatMigrationKeepsMessagesSavedBeforeChats(t *testing.T) {
+	database, err := Open(filepath.Join(t.TempDir(), "locafy.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer database.Close()
+
+	if _, err := database.Exec(`CREATE TABLE schema_migrations (
+		version    INTEGER PRIMARY KEY,
+		name       TEXT    NOT NULL,
+		applied_at TEXT    NOT NULL DEFAULT (datetime('now')))`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	migrations, err := loadMigrations()
+	if err != nil {
+		t.Fatalf("load migrations: %v", err)
+	}
+	for _, m := range migrations {
+		if m.version > 21 {
+			continue
+		}
+		if err := apply(database, m); err != nil {
+			t.Fatalf("apply %s: %v", m.name, err)
+		}
+	}
+
+	if _, err := database.Exec(`INSERT INTO assistant_messages (role, text) VALUES ('user', 'an old question?')`); err != nil {
+		t.Fatalf("insert message: %v", err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	var (
+		id    string
+		title string
+	)
+	if err := database.QueryRow(`SELECT id, title FROM assistant_chats`).Scan(&id, &title); err != nil {
+		t.Fatalf("read the chat: %v", err)
+	}
+	if id != "legacy" || title != "Earlier chat" {
+		t.Fatalf("chat = %q %q, want the earlier chat", id, title)
+	}
+
+	var chatID string
+	if err := database.QueryRow(`SELECT chat_id FROM assistant_messages`).Scan(&chatID); err != nil {
+		t.Fatalf("read the message: %v", err)
+	}
+	if chatID != "legacy" {
+		t.Fatalf("chat_id = %q, want the message to join the earlier chat", chatID)
+	}
+}
+
 func TestOpenRejectsMissingDirectory(t *testing.T) {
 	if _, err := Open(filepath.Join(t.TempDir(), "missing", "locafy.db")); err == nil {
 		t.Fatal("open in missing directory succeeded, want error")

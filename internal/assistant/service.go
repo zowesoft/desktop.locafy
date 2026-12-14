@@ -92,6 +92,9 @@ type Service struct {
 	// cancel stops the answer that is running, if any.
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	// chatMu keeps two calls from making the first chat twice, which would
+	// leave an empty chat next to the real one.
+	chatMu sync.Mutex
 }
 
 // NewService returns an assistant backed by database and the protected store.
@@ -288,9 +291,13 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 		offered = s.tools.List()
 	}
 
-	// The question joins the saved chat before it is sent, so a restart shows
+	// The question joins the current chat before it is sent, so a restart shows
 	// what was asked even when the provider never answers.
-	if err := s.record("user", text, nil, nil, true); err != nil {
+	chatID, err := s.ensureChat()
+	if err != nil {
+		return Answer{}, err
+	}
+	if err := s.record(chatID, "user", text, nil, nil, true); err != nil {
 		return Answer{}, err
 	}
 
@@ -305,12 +312,12 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 		s.mu.Unlock()
 	}()
 
-	reply, used, err := s.converse(ctx, current, key, historyFor(s.past(), text), offered)
+	reply, used, err := s.converse(ctx, current, key, historyFor(s.past(chatID), text), offered)
 	if ctx.Err() != nil {
 		// A stopped answer keeps the text that arrived and is not counted: the
 		// owner asked for it to end, not for a result. It is saved as partial,
 		// so it shows again but never joins the context.
-		_ = s.record("assistant", reply, used, nil, false)
+		_ = s.record(chatID, "assistant", reply, used, nil, false)
 		return Answer{Text: reply, Provider: current.Provider, Model: current.Model, Tools: used, Stopped: true}, nil
 	}
 	if err != nil {
@@ -323,7 +330,7 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 	// The follow-ups follow this answer, so they come from the model that wrote
 	// it. A failure here leaves the answer alone and shows no button.
 	suggestions := s.suggestions(ctx, current, key, text, reply)
-	if err := s.record("assistant", reply, used, suggestions, true); err != nil {
+	if err := s.record(chatID, "assistant", reply, used, suggestions, true); err != nil {
 		return Answer{}, err
 	}
 
