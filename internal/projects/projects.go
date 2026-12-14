@@ -44,7 +44,8 @@ var (
 	ErrLinkedKeepsFiles = errors.New("a linked project keeps its folder; only its Locafy record is removed")
 	// ErrFolderOutsideWorkspace refuses a folder removal outside the workspace.
 	ErrFolderOutsideWorkspace = errors.New("the project folder is outside the Locafy workspace, so it is kept")
-	// ErrProjectBusy refuses a folder removal while a part of it is running.
+	// ErrProjectBusy refuses a folder removal while an application or a service of
+	// the project is starting, running or stopping.
 	ErrProjectBusy = errors.New("stop the project before removing its folder")
 )
 
@@ -356,7 +357,8 @@ func RemoveAs(database *sql.DB, actor activity.Actor, id string) error {
 // RemoveWithFiles removes a managed project and the folder Locafy created for
 // it. A linked project keeps its folder: deleting the record must never delete
 // the owner's own files, so the call is refused. The folder is removed only
-// when it lives inside the workspace and nothing in the project is running.
+// when it lives inside the workspace and no application or service of the
+// project is starting, running or stopping.
 func RemoveWithFiles(database *sql.DB, actor activity.Actor, id string) error {
 	project, err := Get(database, id)
 	if err != nil {
@@ -366,12 +368,16 @@ func RemoveWithFiles(database *sql.DB, actor activity.Actor, id string) error {
 		return ErrLinkedKeepsFiles
 	}
 
+	// A folder cannot go while a part of it still runs: an application or a
+	// service, in any state between starting and stopping.
 	var running int
 	if err := database.QueryRow(`
-		SELECT COUNT(*) FROM applications
-		WHERE project_id = ? AND deleted_at IS NULL AND status IN ('starting', 'running', 'stopping')`,
-		id).Scan(&running); err != nil {
-		return fmt.Errorf("read the applications of project %q: %w", id, err)
+		SELECT (SELECT COUNT(*) FROM applications
+			WHERE project_id = ? AND deleted_at IS NULL AND status IN ('starting', 'running', 'stopping'))
+			+ (SELECT COUNT(*) FROM services
+				WHERE project_id = ? AND deleted_at IS NULL AND status IN ('starting', 'running', 'stopping'))`,
+		id, id).Scan(&running); err != nil {
+		return fmt.Errorf("read the running parts of project %q: %w", id, err)
 	}
 	if running > 0 {
 		return ErrProjectBusy

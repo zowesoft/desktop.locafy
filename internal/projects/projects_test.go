@@ -569,6 +569,54 @@ func TestRemoveWithFilesRefusesARunningProject(t *testing.T) {
 	}
 }
 
+// A service keeps the folder alive as much as an application does.
+func TestRemoveWithFilesRefusesAProjectWithARunningService(t *testing.T) {
+	for _, status := range []string{"starting", "running", "stopping"} {
+		database := newTestDB(t)
+		workspace := t.TempDir()
+		if err := settings.SetString(database, WorkspaceRootKey, workspace); err != nil {
+			t.Fatalf("set workspace: %v", err)
+		}
+		project, err := Create(database, workspace, "Served")
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		insertTestService(t, database, project.ID, status)
+
+		err = RemoveWithFiles(database, activity.ActorAssistant, project.ID)
+		if !errors.Is(err, ErrProjectBusy) {
+			t.Fatalf("%s service: remove error = %v, want ErrProjectBusy", status, err)
+		}
+		if _, err := os.Stat(project.RootPath); err != nil {
+			t.Fatalf("%s service: project folder: %v, want it kept", status, err)
+		}
+		if _, err := Get(database, project.ID); err != nil {
+			t.Fatalf("%s service: get after refusal: %v, want the project still registered", status, err)
+		}
+	}
+}
+
+// A stopped service is no reason to keep the folder.
+func TestRemoveWithFilesRemovesAFolderWhoseServicesAreStopped(t *testing.T) {
+	database := newTestDB(t)
+	workspace := t.TempDir()
+	if err := settings.SetString(database, WorkspaceRootKey, workspace); err != nil {
+		t.Fatalf("set workspace: %v", err)
+	}
+	project, err := Create(database, workspace, "Idle")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	insertTestService(t, database, project.ID, "stopped")
+
+	if err := RemoveWithFiles(database, activity.ActorAssistant, project.ID); err != nil {
+		t.Fatalf("remove with files: %v", err)
+	}
+	if _, err := os.Stat(project.RootPath); !os.IsNotExist(err) {
+		t.Fatalf("stat folder = %v, want it removed", err)
+	}
+}
+
 func TestRemoveReleasesTheProjectDomains(t *testing.T) {
 	database := newTestDB(t)
 	workspace := t.TempDir()
@@ -616,6 +664,17 @@ func TestRemoveReleasesTheProjectDomains(t *testing.T) {
 	if len(details) != 2 || !strings.Contains(details[1], "released 1 domain") {
 		t.Fatalf("removal detail = %v, want it to name the released domain", details)
 	}
+}
+
+func insertTestService(t *testing.T, database *sql.DB, projectID string, status string) string {
+	t.Helper()
+	id := db.NewID()
+	_, err := database.Exec(`INSERT INTO services (id, project_id, name, engine, port, data_directory, status)
+		VALUES (?, ?, 'db', 'postgresql', 55432, ?, ?)`, id, projectID, t.TempDir(), status)
+	if err != nil {
+		t.Fatalf("insert service: %v", err)
+	}
+	return id
 }
 
 func insertTestApplication(t *testing.T, database *sql.DB, projectID string, directory string) string {
