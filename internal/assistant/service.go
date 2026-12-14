@@ -74,6 +74,9 @@ type Answer struct {
 	// Stopped reports that the owner stopped this answer, so the text is
 	// partial and the request is not counted.
 	Stopped bool
+	// Suggestions are short follow-ups the panel offers as buttons. They are
+	// built from what the turn did, not by the model, so they add no request.
+	Suggestions []string
 }
 
 // Service owns the assistant's settings, key, usage count and provider calls.
@@ -309,7 +312,33 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 		return Answer{}, err
 	}
 
-	return Answer{Text: reply, Provider: current.Provider, Model: current.Model, Tools: used}, nil
+	return Answer{
+		Text:        reply,
+		Provider:    current.Provider,
+		Model:       current.Model,
+		Tools:       used,
+		Suggestions: followUps(used, offered),
+	}, nil
+}
+
+// followUps names what the owner may ask next, using only what this turn did
+// and the tools the assistant offers. A suggestion is a question the assistant
+// can answer, so a click never leads to a request it cannot serve.
+func followUps(used []string, offered []Tool) []string {
+	canRead := false
+	for _, tool := range offered {
+		if tool.Name == "locafy_list_projects" {
+			canRead = true
+		}
+	}
+
+	if len(used) > 0 {
+		return []string{"What is running now?", "Show me what changed."}
+	}
+	if canRead {
+		return []string{"What is running now?", "Which projects do I have?"}
+	}
+	return []string{"What can you do here?"}
 }
 
 // resolveEndpoint turns the operator's base URL into the address to call. An

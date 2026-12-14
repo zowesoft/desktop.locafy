@@ -19,6 +19,12 @@ export interface Answer {
      * partial and the request is not counted.
      */
     "Stopped": boolean;
+
+    /**
+     * Suggestions are short follow-ups the panel offers as buttons. They are
+     * built from what the turn did, not by the model, so they add no request.
+     */
+    "Suggestions": string[] | null;
 }
 
 /**

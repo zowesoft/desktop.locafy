@@ -332,3 +332,46 @@ func TestAnHTTPRefusalCarriesTheStatusAndBody(t *testing.T) {
 		t.Fatalf("ask = %v, want the status and the provider's body", err)
 	}
 }
+
+func TestAnAnswerOffersFollowUpsTheAssistantCanAnswer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Done\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	service, _, _ := newAssistant(t, server.URL+"/chat/completions")
+	if _, err := service.SaveSettings(Settings{Provider: ProviderOpenAI, Model: "gpt-test"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := service.SaveKey(ProviderOpenAI, "sk-test"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+	service.SetTools(&stubTools{})
+
+	answer, err := service.Ask("is anything running?")
+	if err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if len(answer.Suggestions) == 0 {
+		t.Fatal("the answer offers no follow-up, so the panel has no button to show")
+	}
+	for _, suggestion := range answer.Suggestions {
+		if strings.TrimSpace(suggestion) == "" {
+			t.Fatalf("suggestions = %q, want no blank button", answer.Suggestions)
+		}
+	}
+}
+
+func TestFollowUpsNameOnlyWhatTheTurnCanServe(t *testing.T) {
+	withRead := []Tool{{Name: "locafy_list_projects"}, {Name: "locafy_start_project", Write: true}}
+	if got := followUps(nil, withRead); len(got) == 0 {
+		t.Fatal("no follow-up without a tool use")
+	}
+	if got := followUps([]string{"locafy_start_project"}, withRead); len(got) == 0 {
+		t.Fatal("no follow-up after a tool use")
+	}
+	if got := followUps(nil, nil); len(got) != 1 || !strings.Contains(got[0], "can you do") {
+		t.Fatalf("follow-ups without tools = %q, want only what the assistant can answer", got)
+	}
+}

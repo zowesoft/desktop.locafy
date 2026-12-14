@@ -65,6 +65,7 @@ beforeEach(() => {
     Model: "claude-test",
     Tools: null,
     Stopped: false,
+    Suggestions: ["What is running now?"],
   });
 });
 
@@ -84,7 +85,14 @@ describe("AssistantPanel", () => {
   });
 
   it("grows the answer as the stream arrives and settles on the final text", async () => {
-    let finish: (answer: { Text: string; Provider: string; Model: string; Tools: string[] | null; Stopped: boolean }) => void = () => {};
+    let finish: (answer: {
+      Text: string;
+      Provider: string;
+      Model: string;
+      Tools: string[] | null;
+      Stopped: boolean;
+      Suggestions: string[] | null;
+    }) => void = () => {};
     vi.mocked(AssistantService.Ask).mockReturnValue(
       new Promise((resolve) => {
         finish = resolve;
@@ -107,7 +115,16 @@ describe("AssistantPanel", () => {
     });
     expect(await screen.findByText("Hello")).toBeInTheDocument();
 
-    act(() => finish({ Text: "Hello there", Provider: "anthropic", Model: "claude-test", Tools: [], Stopped: false }));
+    act(() =>
+      finish({
+        Text: "Hello there",
+        Provider: "anthropic",
+        Model: "claude-test",
+        Tools: [],
+        Stopped: false,
+        Suggestions: [],
+      }),
+    );
     await waitFor(() => expect(screen.getByText("Hello there")).toBeInTheDocument());
   });
 
@@ -118,6 +135,7 @@ describe("AssistantPanel", () => {
       Model: string;
       Tools: string[] | null;
       Stopped: boolean;
+      Suggestions: string[] | null;
     }) => void = () => {};
     vi.mocked(AssistantService.Ask).mockReturnValue(
       new Promise((resolve) => {
@@ -144,6 +162,7 @@ describe("AssistantPanel", () => {
         Model: "claude-test",
         Tools: [],
         Stopped: true,
+        Suggestions: [],
       }),
     );
     await waitFor(() => expect(screen.getByText("Half an")).toBeInTheDocument());
@@ -256,5 +275,45 @@ describe("AssistantPanel", () => {
     expect(
       await screen.findByText("The key is stored in this machine's protected store."),
     ).toBeInTheDocument();
+  });
+
+  it("starts a chat from a follow-up the answer offers", async () => {
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    fireEvent.change(screen.getByLabelText("Message the assistant"), {
+      target: { value: "Say hello" },
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    fireEvent.click(await screen.findByRole("button", { name: "What is running now?" }));
+
+    await waitFor(() =>
+      expect(AssistantService.Ask).toHaveBeenLastCalledWith("What is running now?"),
+    );
+    // The suggestion is now the sent message, as well as the button of the
+    // answer that arrived after it.
+    await waitFor(() =>
+      expect(screen.getAllByText("What is running now?").length).toBeGreaterThan(1),
+    );
+  });
+
+  it("offers to send a failed message again", async () => {
+    vi.mocked(AssistantService.Ask).mockRejectedValueOnce(
+      new Error("the provider answered 402: no credit"),
+    );
+
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    fireEvent.change(screen.getByLabelText("Message the assistant"), {
+      target: { value: "Say hello" },
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(AssistantService.Ask).toHaveBeenCalledTimes(2));
+    expect(AssistantService.Ask).toHaveBeenLastCalledWith("Say hello");
   });
 });

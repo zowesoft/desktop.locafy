@@ -31,7 +31,14 @@ export function AssistantButton() {
   );
 }
 
-type Message = { role: "user" | "assistant"; text: string; tools?: string[]; stopped?: boolean };
+type Message = {
+  role: "user" | "assistant";
+  text: string;
+  tools?: string[];
+  stopped?: boolean;
+  // Follow-ups the engine offers for this answer, shown as buttons.
+  suggestions?: string[];
+};
 
 /**
  * The assistant panel: one conversation, streamed as the provider produces it,
@@ -44,6 +51,8 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState("");
+  // The message that failed, so a click on Try again can send it once more.
+  const [failedPrompt, setFailedPrompt] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
@@ -133,11 +142,14 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     onError: (error: Error) => setKeyNotice(error.message),
   });
 
-  async function send() {
-    const text = prompt.trim();
+  // send runs one message. A follow-up button passes its own text, so a click
+  // starts the chat without the owner typing it.
+  async function send(message = prompt) {
+    const text = message.trim();
     if (!text || sending) return;
 
     setFailure("");
+    setFailedPrompt("");
     setPrompt("");
     setSending(true);
     streaming.current = true;
@@ -160,6 +172,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
             text: answer.Text,
             tools: answer.Tools ?? [],
             stopped: answer.Stopped ?? false,
+            suggestions: answer.Suggestions ?? [],
           };
         return next;
       });
@@ -167,6 +180,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
       void queryClient.invalidateQueries({ queryKey: assistantSettingsKey });
     } catch (error) {
       setFailure((error as Error).message);
+      setFailedPrompt(text);
       setMessages((current) => {
         const next = [...current];
         if (next[next.length - 1]?.role === "assistant" && next[next.length - 1].text === "") {
@@ -424,6 +438,24 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
               {message.stopped && (
                 <p className="mt-1 text-xs text-muted-foreground">Stopped by you.</p>
               )}
+              {message.role === "assistant" &&
+                !sending &&
+                index === messages.length - 1 &&
+                (message.suggestions?.length ?? 0) > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {message.suggestions?.map((suggestion) => (
+                      <Button
+                        key={suggestion}
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => void send(suggestion)}
+                      >
+                        {suggestion}
+                      </Button>
+                    ))}
+                  </div>
+                )}
             </div>
           ))}
           {/* A provider error can be a long string with no spaces, such as a
@@ -431,6 +463,18 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
           {failure && (
             <div className="min-w-0 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm break-words [overflow-wrap:anywhere] text-destructive">
               {failure}
+            </div>
+          )}
+          {failure && failedPrompt && !sending && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => void send(failedPrompt)}
+              >
+                Try again
+              </Button>
             </div>
           )}
         </div>
