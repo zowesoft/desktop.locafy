@@ -134,6 +134,14 @@ var tools = []tool{
 		},
 	},
 	{
+		name:        "locafy_list_activity",
+		description: "Recent engine actions, newest first: what was created, started, stopped, changed or removed, and by whom.",
+		schema:      object("limit?:integer"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return c.call("GET", "/v1/activity?limit="+number(args, "limit", 50), nil)
+		},
+	},
+	{
 		name:        "locafy_scaffold_status",
 		description: "One scaffold run: its state, error and the output captured so far.",
 		schema:      object("job:string"),
@@ -275,6 +283,69 @@ var tools = []tool{
 			return c.call("POST", "/v1/projects/"+id+"/scaffolds", body)
 		},
 	},
+	{
+		name:        "locafy_cancel_scaffold",
+		description: "Cancel a scaffold job that is still running. The output captured so far is kept.",
+		write:       true,
+		schema:      object("job:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return c.call("POST", "/v1/scaffolds/"+urlPath(text(args, "job"))+"/cancel", nil)
+		},
+	},
+	{
+		name:        "locafy_discard_scaffold",
+		description: "Discard a finished scaffold job and the folder it created. Its output is lost.",
+		write:       true,
+		schema:      object("job:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return c.call("POST", "/v1/scaffolds/"+urlPath(text(args, "job"))+"/discard", nil)
+		},
+	},
+	{
+		name:        "locafy_restart_application",
+		description: "Stop then start one application by id.",
+		write:       true,
+		schema:      object("application:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return applicationAction(c, "restart", text(args, "application"))
+		},
+	},
+	{
+		name:        "locafy_start_service",
+		description: "Start one service by id, such as a database or a mail server, and report what started.",
+		write:       true,
+		schema:      object("service:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return serviceAction(c, "start", text(args, "service"))
+		},
+	},
+	{
+		name:        "locafy_stop_service",
+		description: "Stop one running service by id, such as a database or a mail server.",
+		write:       true,
+		schema:      object("service:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return serviceAction(c, "stop", text(args, "service"))
+		},
+	},
+	{
+		name:        "locafy_restart_service",
+		description: "Stop then start one service by id, such as a database or a mail server.",
+		write:       true,
+		schema:      object("service:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return serviceAction(c, "restart", text(args, "service"))
+		},
+	},
+	{
+		name:        "locafy_remove_domain",
+		description: "Release a local hostname from the proxy. The application keeps running.",
+		write:       true,
+		schema:      object("hostname:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return c.call("DELETE", "/v1/domains/"+urlPath(text(args, "hostname")), nil)
+		},
+	},
 }
 
 // Definition is a tool's public shape. The in-app assistant offers the same
@@ -353,6 +424,13 @@ func applicationAction(c *Client, verb string, id string) (json.RawMessage, erro
 		return nil, fmt.Errorf("application is required")
 	}
 	return c.call("POST", "/v1/applications/"+urlPath(id)+"/"+verb, nil)
+}
+
+func serviceAction(c *Client, verb string, id string) (json.RawMessage, error) {
+	if strings.TrimSpace(id) == "" {
+		return nil, fmt.Errorf("service is required")
+	}
+	return c.call("POST", "/v1/services/"+urlPath(id)+"/"+verb, nil)
 }
 
 // resolveProject accepts an id or a unique name, because a model reads names

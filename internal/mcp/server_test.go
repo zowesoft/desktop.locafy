@@ -114,6 +114,34 @@ func TestWritesAreHiddenWithoutTheFlag(t *testing.T) {
 
 // Every call names this server as the actor, so the engine's activity entry
 // reads mcp and not cli.
+// The newer tools must reach the routes the engine serves, or the model can ask
+// for something it cannot do.
+func TestTheNewToolsCallTheirRoutes(t *testing.T) {
+	paths := []string{}
+	client, _, _ := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	})
+	answers := session(t, true, client,
+		initializeRequest(),
+		`{"jsonrpc":"2.0","id":"2","method":"tools/call","params":{"name":"locafy_start_service","arguments":{"service":"svc1"}}}`,
+		`{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"locafy_remove_domain","arguments":{"hostname":"demo.test"}}}`,
+		`{"jsonrpc":"2.0","id":"4","method":"tools/call","params":{"name":"locafy_list_activity","arguments":{"limit":5}}}`,
+	)
+
+	want := []string{"POST /v1/services/svc1/start", "DELETE /v1/domains/demo.test", "GET /v1/activity"}
+	if strings.Join(paths, " | ") != strings.Join(want, " | ") {
+		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+	for _, id := range []string{"2", "3", "4"} {
+		result, _ := answers[id]["result"].(map[string]any)
+		if result["isError"] == true {
+			t.Fatalf("call %s = %v, want no error", id, answers[id])
+		}
+	}
+}
+
 func TestReadsNameTheMCPActorAndForwardTheAnswer(t *testing.T) {
 	client, path, actor := engine(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

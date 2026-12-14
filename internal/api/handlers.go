@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/applications"
@@ -281,6 +282,36 @@ func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
 		body["proxy"] = h.deps.Proxy.ProxyStatus()
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// listActivity returns recent engine actions, newest first. It is the same feed
+// the window shows, so a client can read what changed and who changed it.
+func (h *handlers) listActivity(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	if value := r.URL.Query().Get("limit"); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil && parsed > 0 {
+			limit = min(parsed, 200)
+		}
+	}
+
+	entries, err := activity.Recent(h.deps.Database, limit)
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	views := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		views = append(views, map[string]any{
+			"id":        entry.ID,
+			"scope":     string(entry.Scope),
+			"scopeId":   entry.ScopeID,
+			"action":    entry.Action,
+			"detail":    entry.Detail,
+			"actor":     string(entry.Actor),
+			"createdAt": entry.CreatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	writeJSON(w, http.StatusOK, views)
 }
 
 func (h *handlers) listProjects(w http.ResponseWriter, _ *http.Request) {

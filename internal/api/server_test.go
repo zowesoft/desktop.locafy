@@ -258,6 +258,32 @@ func testDeps(t *testing.T) (Dependencies, fakes) {
 	return deps, made
 }
 
+func TestActivityListsWhatChangedAndWhoChangedIt(t *testing.T) {
+	deps, _ := testDeps(t)
+	if err := activity.LogAs(deps.Database, activity.ActorAssistant, activity.ScopeProject, "p1", "Project started", "web"); err != nil {
+		t.Fatalf("log activity: %v", err)
+	}
+	handler := Handler(deps, "secret-token")
+
+	recorder := request(t, handler, http.MethodGet, "/v1/activity?limit=5", "secret-token")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &entries); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("entries = %v, want the one action", entries)
+	}
+	if entries[0]["action"] != "Project started" || entries[0]["actor"] != "assistant" {
+		t.Fatalf("entry = %v, want the action and its actor", entries[0])
+	}
+	if entries[0]["scopeId"] != "p1" || entries[0]["detail"] != "web" {
+		t.Fatalf("entry = %v, want the scope and the detail", entries[0])
+	}
+}
+
 func request(t *testing.T, handler http.Handler, method string, path string, token string) *httptest.ResponseRecorder {
 	t.Helper()
 	return requestBody(t, handler, method, path, token, "")

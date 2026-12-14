@@ -246,6 +246,7 @@ func Handler(deps Dependencies, token string) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /v1/health", h.health)
+	mux.HandleFunc("GET /v1/activity", h.listActivity)
 	mux.HandleFunc("GET /v1/projects", h.listProjects)
 	mux.HandleFunc("POST /v1/projects", h.createProject)
 	mux.HandleFunc("GET /v1/projects/{id}", h.getProject)
