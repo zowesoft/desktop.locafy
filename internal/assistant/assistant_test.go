@@ -566,6 +566,44 @@ func TestTheChatIsSavedAndUsedByANewService(t *testing.T) {
 	}
 }
 
+func TestTheSavedChatIsCapped(t *testing.T) {
+	service := NewService(openDatabase(t), memoryStore{}, nil)
+
+	// More messages than the cap allows.
+	for index := 0; index < maxSavedMessages+25; index++ {
+		role := "user"
+		if index%2 == 1 {
+			role = "assistant"
+		}
+		if err := service.record(role, fmt.Sprintf("message %d", index), nil, nil, true); err != nil {
+			t.Fatalf("record: %v", err)
+		}
+	}
+
+	history, err := service.History()
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(history) != maxSavedMessages {
+		t.Fatalf("saved messages = %d, want %d", len(history), maxSavedMessages)
+	}
+	// The newest messages stay and the oldest go.
+	if last := history[len(history)-1]; last.Text != fmt.Sprintf("message %d", maxSavedMessages+24) {
+		t.Fatalf("newest message = %q, want the last one written", last.Text)
+	}
+	if first := history[0]; first.Text == "message 0" {
+		t.Fatal("the oldest message survived the cap")
+	}
+
+	var count int
+	if err := service.database.QueryRow(`SELECT COUNT(*) FROM assistant_messages`).Scan(&count); err != nil {
+		t.Fatalf("count rows: %v", err)
+	}
+	if count != maxSavedMessages {
+		t.Fatalf("rows = %d, want %d", count, maxSavedMessages)
+	}
+}
+
 func TestANewChatClearsTheSavedChat(t *testing.T) {
 	seen := ""
 	server := askServer(t, "Done.", &seen)

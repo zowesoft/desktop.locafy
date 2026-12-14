@@ -32,6 +32,9 @@ const (
 	maxHistoryChars = 12000
 	// historyRows is how many saved messages are read to find the past turns.
 	historyRows = maxHistoryTurns * 2
+	// maxSavedMessages caps the saved chat, so a long conversation keeps the
+	// database small. The oldest messages are dropped as new ones arrive.
+	maxSavedMessages = 400
 )
 
 // historyFor returns the past to send with question, oldest first, ending with
@@ -103,11 +106,28 @@ func (s *Service) record(role, text string, tools, suggestions []string, complet
 	if !complete {
 		done = 0
 	}
-	_, err := s.database.Exec(`
+
+	// The insert and the trim share one transaction, so the chat never grows past
+	// its cap, even when a write fails.
+	tx, err := s.database.Begin()
+	if err != nil {
+		return fmt.Errorf("save the assistant message: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`
 		INSERT INTO assistant_messages (role, text, tools, suggestions, complete)
 		VALUES (?, ?, ?, ?, ?)`,
-		role, text, encodeList(tools), encodeList(suggestions), done)
-	if err != nil {
+		role, text, encodeList(tools), encodeList(suggestions), done); err != nil {
+		return fmt.Errorf("save the assistant message: %w", err)
+	}
+	if _, err := tx.Exec(`
+		DELETE FROM assistant_messages
+		WHERE id NOT IN (SELECT id FROM assistant_messages ORDER BY id DESC LIMIT ?)`,
+		maxSavedMessages); err != nil {
+		return fmt.Errorf("trim the assistant chat: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("save the assistant message: %w", err)
 	}
 	return nil
