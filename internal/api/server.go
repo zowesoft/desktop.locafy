@@ -88,6 +88,8 @@ type Projects interface {
 	List() ([]projects.Project, error)
 	CreateAs(actor activity.Actor, name string) (projects.Project, error)
 	LinkAs(actor activity.Actor, rootPath string) (projects.Project, error)
+	RemoveAs(actor activity.Actor, id string) error
+	RemoveWithFiles(actor activity.Actor, id string) error
 }
 
 // Applications lists applications and drives their lifecycle. The applications
@@ -101,6 +103,7 @@ type Applications interface {
 	StartProjectAs(actor activity.Actor, projectID string) (*applications.ProjectReport, error)
 	StopProjectAs(actor activity.Actor, projectID string) (*applications.ProjectReport, error)
 	RestartProjectAs(actor activity.Actor, projectID string) (*applications.ProjectReport, error)
+	RemoveAs(actor activity.Actor, id string) error
 }
 
 // Services lists service instances and drives their lifecycle. The services
@@ -250,6 +253,8 @@ func Handler(deps Dependencies, token string) http.Handler {
 	mux.HandleFunc("GET /v1/projects", h.listProjects)
 	mux.HandleFunc("POST /v1/projects", h.createProject)
 	mux.HandleFunc("GET /v1/projects/{id}", h.getProject)
+	mux.HandleFunc("DELETE /v1/projects/{id}", h.deleteProject)
+	mux.HandleFunc("DELETE /v1/applications/{id}", h.deleteApplication)
 	mux.HandleFunc("POST /v1/projects/{id}/start", h.startProject)
 	mux.HandleFunc("POST /v1/projects/{id}/stop", h.stopProject)
 	mux.HandleFunc("POST /v1/projects/{id}/restart", h.restartProject)

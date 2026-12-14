@@ -114,6 +114,26 @@ func TestWritesAreHiddenWithoutTheFlag(t *testing.T) {
 
 // Every call names this server as the actor, so the engine's activity entry
 // reads mcp and not cli.
+// The delete tools name the rule the model must know before it calls them.
+func TestDeleteToolsStateTheirSafetyRule(t *testing.T) {
+	descriptions := map[string]string{}
+	for _, definition := range Definitions(true) {
+		descriptions[definition.Name] = definition.Description
+	}
+
+	project := descriptions["locafy_delete_project"]
+	if !strings.Contains(project, "linked project keeps its folder") {
+		t.Fatalf("locafy_delete_project = %q, want the linked rule", project)
+	}
+	if !strings.Contains(project, "deleteFiles") {
+		t.Fatalf("locafy_delete_project = %q, want the option named", project)
+	}
+	application := descriptions["locafy_delete_application"]
+	if !strings.Contains(application, "files always stay") {
+		t.Fatalf("locafy_delete_application = %q, want the files rule", application)
+	}
+}
+
 // The newer tools must reach the routes the engine serves, or the model can ask
 // for something it cannot do.
 func TestTheNewToolsCallTheirRoutes(t *testing.T) {
@@ -139,6 +159,33 @@ func TestTheNewToolsCallTheirRoutes(t *testing.T) {
 		if result["isError"] == true {
 			t.Fatalf("call %s = %v, want no error", id, answers[id])
 		}
+	}
+}
+
+func TestDeleteToolsCallTheirRoutes(t *testing.T) {
+	paths := []string{}
+	client, _, _ := engine(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/projects" {
+			_, _ = w.Write([]byte(`[{"id":"p1","name":"Demo"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+	session(t, true, client,
+		initializeRequest(),
+		`{"jsonrpc":"2.0","id":"2","method":"tools/call","params":{"name":"locafy_delete_project","arguments":{"project":"Demo","deleteFiles":true}}}`,
+		`{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"locafy_delete_application","arguments":{"application":"a1"}}}`,
+	)
+
+	want := []string{
+		"GET /v1/projects",
+		"DELETE /v1/projects/p1?deleteFiles=true",
+		"DELETE /v1/applications/a1",
+	}
+	if strings.Join(paths, " | ") != strings.Join(want, " | ") {
+		t.Fatalf("paths = %v, want %v", paths, want)
 	}
 }
 

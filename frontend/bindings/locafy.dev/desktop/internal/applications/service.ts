@@ -96,6 +96,14 @@ export function Remove(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * RemoveAs is Remove with the actor that asked for it recorded. The files of
+ * an application always stay on disk: only its record and its dependencies go.
+ */
+export function RemoveAs(actor: activity$0.Actor, id: string): $CancellablePromise<void> {
+    return $Call.ByID(4121355562, actor, id);
+}
+
+/**
  * Restart stops an application and starts it again from the same record.
  */
 export function Restart(id: string): $CancellablePromise<$models.Application> {

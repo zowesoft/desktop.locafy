@@ -302,6 +302,34 @@ var tools = []tool{
 		},
 	},
 	{
+		name: "locafy_delete_project",
+		description: "Delete a project's Locafy record. A linked project keeps its folder: only the registration is " +
+			"removed, never the owner's files. Set deleteFiles to true to remove the folder of a managed project " +
+			"inside the Locafy workspace; that is refused for a linked project and while any part of the project runs.",
+		write:  true,
+		schema: object("project:string", "deleteFiles?:boolean"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			id, err := resolveProject(c, text(args, "project"))
+			if err != nil {
+				return nil, err
+			}
+			path := "/v1/projects/" + id
+			if deleteFiles, _ := args["deleteFiles"].(bool); deleteFiles {
+				path += "?deleteFiles=true"
+			}
+			return c.call("DELETE", path, nil)
+		},
+	},
+	{
+		name:        "locafy_delete_application",
+		description: "Delete an application: it is stopped first, then its Locafy record is removed. Its files always stay on disk.",
+		write:       true,
+		schema:      object("application:string"),
+		call: func(c *Client, args map[string]any) (json.RawMessage, error) {
+			return c.call("DELETE", "/v1/applications/"+urlPath(text(args, "application")), nil)
+		},
+	},
+	{
 		name:        "locafy_restart_application",
 		description: "Stop then start one application by id.",
 		write:       true,

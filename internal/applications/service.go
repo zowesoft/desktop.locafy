@@ -67,10 +67,16 @@ func (s *Service) Update(id string, input UpdateInput) (Application, error) {
 // Remove stops an application if it is running, then takes it out of Locafy
 // without touching its files.
 func (s *Service) Remove(id string) error {
+	return s.RemoveAs(activity.ActorUser, id)
+}
+
+// RemoveAs is Remove with the actor that asked for it recorded. The files of
+// an application always stay on disk: only its record and its dependencies go.
+func (s *Service) RemoveAs(actor activity.Actor, id string) error {
 	if err := s.supervisor.Stop(id); err != nil && !errors.Is(err, ErrNotRunning) {
 		return err
 	}
-	return Remove(s.database, id)
+	return RemoveAs(s.database, actor, id)
 }
 
 // SetDependencies replaces what an application depends on, refusing a cycle.

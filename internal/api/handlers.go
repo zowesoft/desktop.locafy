@@ -362,6 +362,37 @@ func (h *handlers) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, viewProject(project))
 }
 
+// deleteProject removes a project’s Locafy record. The files are kept unless
+// the caller asks for them with deleteFiles=true, and a linked project keeps its
+// folder even then: only a managed folder inside the workspace can go.
+func (h *handlers) deleteProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	value := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("deleteFiles")))
+	removeFiles := value == "true" || value == "1"
+
+	var err error
+	if removeFiles {
+		err = h.deps.Projects.RemoveWithFiles(h.actor(r), id)
+	} else {
+		err = h.deps.Projects.RemoveAs(h.actor(r), id)
+	}
+	if err != nil {
+		h.failed(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteApplication stops an application and removes its record. Its files stay
+// on disk.
+func (h *handlers) deleteApplication(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Applications.RemoveAs(h.actor(r), r.PathValue("id")); err != nil {
+		h.failed(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *handlers) getProject(w http.ResponseWriter, r *http.Request) {
 	project, err := projects.Get(h.deps.Database, r.PathValue("id"))
 	if err != nil {
@@ -720,6 +751,9 @@ func isRefusal(err error) bool {
 		errors.Is(err, projects.ErrPathNotDir) ||
 		errors.Is(err, projects.ErrPathInUse) ||
 		errors.Is(err, projects.ErrWorkspaceInvalid) ||
+		errors.Is(err, projects.ErrLinkedKeepsFiles) ||
+		errors.Is(err, projects.ErrFolderOutsideWorkspace) ||
+		errors.Is(err, projects.ErrProjectBusy) ||
 		errors.Is(err, applications.ErrNameRequired) ||
 		errors.Is(err, applications.ErrDirectoryRequired) ||
 		errors.Is(err, applications.ErrDirectoryOutsideProject) ||

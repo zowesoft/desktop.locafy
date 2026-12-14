@@ -103,6 +103,21 @@ export function Remove(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * RemoveAs is Remove with the actor that asked for it recorded.
+ */
+export function RemoveAs(actor: activity$0.Actor, id: string): $CancellablePromise<void> {
+    return $Call.ByID(227427289, actor, id);
+}
+
+/**
+ * RemoveWithFiles removes a managed project and the folder Locafy created. A
+ * linked project is refused, so its own folder always stays.
+ */
+export function RemoveWithFiles(actor: activity$0.Actor, id: string): $CancellablePromise<void> {
+    return $Call.ByID(3439438928, actor, id);
+}
+
+/**
  * Rename changes a project's display name.
  */
 export function Rename(id: string, name: string): $CancellablePromise<$models.Project> {

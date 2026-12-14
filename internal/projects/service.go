@@ -125,6 +125,17 @@ func (s *Service) Remove(id string) error {
 	return Remove(s.database, id)
 }
 
+// RemoveAs is Remove with the actor that asked for it recorded.
+func (s *Service) RemoveAs(actor activity.Actor, id string) error {
+	return RemoveAs(s.database, actor, id)
+}
+
+// RemoveWithFiles removes a managed project and the folder Locafy created. A
+// linked project is refused, so its own folder always stays.
+func (s *Service) RemoveWithFiles(actor activity.Actor, id string) error {
+	return RemoveWithFiles(s.database, actor, id)
+}
+
 // OverrideStatus reports where the project's override file lives and whether
 // the operator has enabled it.
 func (s *Service) OverrideStatus(id string) (OverrideState, error) {

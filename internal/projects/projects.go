@@ -39,6 +39,13 @@ var (
 	ErrNotFound         = errors.New("project not found")
 	ErrManagedRootFixed = errors.New("a managed project keeps the directory Locafy created; link the project to use another directory")
 	ErrWorkspaceInvalid = errors.New("the workspace location must be an absolute path")
+	// ErrLinkedKeepsFiles refuses to delete the folder of a linked project: the
+	// owner's files are never Locafy's to remove.
+	ErrLinkedKeepsFiles = errors.New("a linked project keeps its folder; only its Locafy record is removed")
+	// ErrFolderOutsideWorkspace refuses a folder removal outside the workspace.
+	ErrFolderOutsideWorkspace = errors.New("the project folder is outside the Locafy workspace, so it is kept")
+	// ErrProjectBusy refuses a folder removal while a part of it is running.
+	ErrProjectBusy = errors.New("stop the project before removing its folder")
 )
 
 // Project is one project record.
@@ -311,6 +318,12 @@ func ChangeRoot(database *sql.DB, id string, rootPath string) (Project, error) {
 // records are released with it so nothing keeps routing for a project that is
 // gone.
 func Remove(database *sql.DB, id string) error {
+	return RemoveAs(database, activity.ActorUser, id)
+}
+
+// RemoveAs is Remove with the actor that asked for it recorded on the activity
+// entry.
+func RemoveAs(database *sql.DB, actor activity.Actor, id string) error {
 	project, err := Get(database, id)
 	if err != nil {
 		return err
@@ -337,7 +350,59 @@ func Remove(database *sql.DB, id string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("remove project %q: %w", id, err)
 	}
-	return activity.Log(database, activity.ScopeProject, id, "Project removed", releasedDetail(project.Name, released))
+	return activity.LogAs(database, actor, activity.ScopeProject, id, "Project removed", releasedDetail(project.Name, released))
+}
+
+// RemoveWithFiles removes a managed project and the folder Locafy created for
+// it. A linked project keeps its folder: deleting the record must never delete
+// the owner's own files, so the call is refused. The folder is removed only
+// when it lives inside the workspace and nothing in the project is running.
+func RemoveWithFiles(database *sql.DB, actor activity.Actor, id string) error {
+	project, err := Get(database, id)
+	if err != nil {
+		return err
+	}
+	if project.Kind != KindManaged {
+		return ErrLinkedKeepsFiles
+	}
+
+	var running int
+	if err := database.QueryRow(`
+		SELECT COUNT(*) FROM applications
+		WHERE project_id = ? AND deleted_at IS NULL AND status IN ('starting', 'running', 'stopping')`,
+		id).Scan(&running); err != nil {
+		return fmt.Errorf("read the applications of project %q: %w", id, err)
+	}
+	if running > 0 {
+		return ErrProjectBusy
+	}
+
+	workspace, err := WorkspaceDirectory(database)
+	if err != nil {
+		return err
+	}
+	base, err := filepath.Abs(workspace)
+	if err != nil {
+		return ErrFolderOutsideWorkspace
+	}
+	root, err := filepath.Abs(project.RootPath)
+	if err != nil {
+		return ErrFolderOutsideWorkspace
+	}
+	relative, err := filepath.Rel(base, root)
+	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return ErrFolderOutsideWorkspace
+	}
+
+	// The record goes first: if the folder cannot be removed, the project is
+	// already out of Locafy and the folders that remain are the owner's.
+	if err := RemoveAs(database, actor, id); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return fmt.Errorf("remove the folder of project %q: %w", id, err)
+	}
+	return activity.LogAs(database, actor, activity.ScopeProject, id, "Project folder removed", project.RootPath)
 }
 
 // releasedDetail names the hostnames a removal freed, so the activity feed

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"locafy.dev/desktop/internal/activity"
 	"locafy.dev/desktop/internal/db"
 	"locafy.dev/desktop/internal/network"
 	"locafy.dev/desktop/internal/settings"
@@ -460,6 +461,111 @@ func TestRemoveKeepsFilesAndReleasesThePath(t *testing.T) {
 	}
 	if actions := activityActions(t, database, project.ID); len(actions) != 2 || actions[1] != "Project removed" {
 		t.Fatalf("activity = %v, want Project created then Project removed", actions)
+	}
+}
+
+// The safety rule: deleting a linked project must never delete the owner's
+// folder, so the call is refused before anything changes.
+func TestRemoveWithFilesRefusesALinkedProject(t *testing.T) {
+	database := newTestDB(t)
+	root := t.TempDir()
+	project, err := Link(database, root)
+	if err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("keep me"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	err = RemoveWithFiles(database, activity.ActorAssistant, project.ID)
+	if !errors.Is(err, ErrLinkedKeepsFiles) {
+		t.Fatalf("remove with files error = %v, want ErrLinkedKeepsFiles", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "index.html")); err != nil {
+		t.Fatalf("linked file: %v, want it untouched", err)
+	}
+	if _, err := Get(database, project.ID); err != nil {
+		t.Fatalf("get after refusal: %v, want the project still registered", err)
+	}
+}
+
+func TestRemoveWithFilesRemovesAManagedFolder(t *testing.T) {
+	database := newTestDB(t)
+	workspace := t.TempDir()
+	if err := settings.SetString(database, WorkspaceRootKey, workspace); err != nil {
+		t.Fatalf("set workspace: %v", err)
+	}
+	project, err := Create(database, workspace, "Gone")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(project.RootPath, "app.js"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	if err := RemoveWithFiles(database, activity.ActorAssistant, project.ID); err != nil {
+		t.Fatalf("remove with files: %v", err)
+	}
+	if _, err := os.Stat(project.RootPath); !os.IsNotExist(err) {
+		t.Fatalf("stat folder = %v, want it removed", err)
+	}
+	if _, err := Get(database, project.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get after removal = %v, want ErrNotFound", err)
+	}
+	actions := activityActions(t, database, project.ID)
+	if len(actions) != 3 || actions[1] != "Project removed" || actions[2] != "Project folder removed" {
+		t.Fatalf("activity = %v, want the record and the folder recorded", actions)
+	}
+}
+
+func TestRemoveWithFilesKeepsAFolderOutsideTheWorkspace(t *testing.T) {
+	database := newTestDB(t)
+	workspace := t.TempDir()
+	if err := settings.SetString(database, WorkspaceRootKey, workspace); err != nil {
+		t.Fatalf("set workspace: %v", err)
+	}
+	project, err := Create(database, workspace, "Moved")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	outside := t.TempDir()
+	if _, err := database.Exec(`UPDATE projects SET root_path = ? WHERE id = ?`, outside, project.ID); err != nil {
+		t.Fatalf("move root: %v", err)
+	}
+
+	err = RemoveWithFiles(database, activity.ActorAssistant, project.ID)
+	if !errors.Is(err, ErrFolderOutsideWorkspace) {
+		t.Fatalf("remove error = %v, want ErrFolderOutsideWorkspace", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside folder: %v, want it kept", err)
+	}
+	if _, err := Get(database, project.ID); err != nil {
+		t.Fatalf("get after refusal: %v, want the project still registered", err)
+	}
+}
+
+func TestRemoveWithFilesRefusesARunningProject(t *testing.T) {
+	database := newTestDB(t)
+	workspace := t.TempDir()
+	if err := settings.SetString(database, WorkspaceRootKey, workspace); err != nil {
+		t.Fatalf("set workspace: %v", err)
+	}
+	project, err := Create(database, workspace, "Busy")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	appID := insertTestApplication(t, database, project.ID, ".")
+	if _, err := database.Exec(`UPDATE applications SET status = 'running' WHERE id = ?`, appID); err != nil {
+		t.Fatalf("set status: %v", err)
+	}
+
+	err = RemoveWithFiles(database, activity.ActorAssistant, project.ID)
+	if !errors.Is(err, ErrProjectBusy) {
+		t.Fatalf("remove error = %v, want ErrProjectBusy", err)
+	}
+	if _, err := os.Stat(project.RootPath); err != nil {
+		t.Fatalf("project folder: %v, want it kept while running", err)
 	}
 }
 

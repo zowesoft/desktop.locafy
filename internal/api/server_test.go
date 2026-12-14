@@ -25,10 +25,23 @@ import (
 )
 
 type fakeProjects struct {
-	list    []projects.Project
-	err     error
-	created string
-	linked  string
+	list         []projects.Project
+	err          error
+	created      string
+	linked       string
+	removed      string
+	removedFiles string
+	removeErr    error
+}
+
+func (f *fakeProjects) RemoveAs(_ activity.Actor, id string) error {
+	f.removed = id
+	return f.removeErr
+}
+
+func (f *fakeProjects) RemoveWithFiles(_ activity.Actor, id string) error {
+	f.removedFiles = id
+	return f.removeErr
 }
 
 func (f *fakeProjects) List() ([]projects.Project, error) { return f.list, f.err }
@@ -47,6 +60,7 @@ type fakeApplications struct {
 	started     string
 	entered     string
 	projected   string
+	removed     string
 	createInput applications.CreateInput
 }
 
@@ -82,6 +96,10 @@ func (f *fakeApplications) RestartProjectAs(activity.Actor, string) (*applicatio
 		return nil, f.err
 	}
 	return f.report, nil
+}
+func (f *fakeApplications) RemoveAs(_ activity.Actor, id string) error {
+	f.removed = id
+	return nil
 }
 
 type fakeServices struct {
@@ -256,6 +274,55 @@ func testDeps(t *testing.T) (Dependencies, fakes) {
 		StartedAt:    time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC),
 	}
 	return deps, made
+}
+
+func TestDeleteProjectRemovesTheRecordOrTheFolderWhenAsked(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "secret-token")
+
+	recorder := request(t, handler, http.MethodDelete, "/v1/projects/p1", "secret-token")
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204: %s", recorder.Code, recorder.Body.String())
+	}
+	if made.projects.removed != "p1" {
+		t.Fatalf("removed = %q, want the project", made.projects.removed)
+	}
+
+	recorder = request(t, handler, http.MethodDelete, "/v1/projects/p1?deleteFiles=true", "secret-token")
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status with files = %d, want 204: %s", recorder.Code, recorder.Body.String())
+	}
+	if made.projects.removedFiles != "p1" {
+		t.Fatalf("removed with files = %q, want the project", made.projects.removedFiles)
+	}
+}
+
+// The rule reaches the caller: a linked project keeps its folder.
+func TestDeleteLinkedProjectIsRefusedWithItsRule(t *testing.T) {
+	deps, made := testDeps(t)
+	made.projects.removeErr = projects.ErrLinkedKeepsFiles
+	handler := Handler(deps, "secret-token")
+
+	recorder := request(t, handler, http.MethodDelete, "/v1/projects/p1?deleteFiles=true", "secret-token")
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "keeps its folder") {
+		t.Fatalf("body = %s, want the rule said in words", recorder.Body.String())
+	}
+}
+
+func TestDeleteApplicationRemovesTheRecord(t *testing.T) {
+	deps, made := testDeps(t)
+	handler := Handler(deps, "secret-token")
+
+	recorder := request(t, handler, http.MethodDelete, "/v1/applications/a1", "secret-token")
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204: %s", recorder.Code, recorder.Body.String())
+	}
+	if made.apps.removed != "a1" {
+		t.Fatalf("removed = %q, want the application", made.apps.removed)
+	}
 }
 
 func TestActivityListsWhatChangedAndWhoChangedIt(t *testing.T) {
@@ -841,6 +908,10 @@ func (f *failingProjects) CreateAs(activity.Actor, string) (projects.Project, er
 }
 func (f *failingProjects) LinkAs(activity.Actor, string) (projects.Project, error) {
 	return projects.Project{}, f.err
+}
+func (f *failingProjects) RemoveAs(activity.Actor, string) error { return f.err }
+func (f *failingProjects) RemoveWithFiles(activity.Actor, string) error {
+	return f.err
 }
 
 // The discovery file is how a client finds the engine, so it must carry the

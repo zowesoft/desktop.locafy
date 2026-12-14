@@ -214,6 +214,12 @@ func CreateAs(database *sql.DB, projectID string, input CreateInput, actor activ
 // Remove takes an application out of Locafy. Its files are untouched, and the
 // dependency edges that pointed at it go with the record.
 func Remove(database *sql.DB, id string) error {
+	return RemoveAs(database, activity.ActorUser, id)
+}
+
+// RemoveAs is Remove with the actor that asked for it recorded on the activity
+// entry.
+func RemoveAs(database *sql.DB, actor activity.Actor, id string) error {
 	app, err := Get(database, id)
 	if err != nil {
 		return err
@@ -242,7 +248,7 @@ func Remove(database *sql.DB, id string) error {
 	if err != nil {
 		return err
 	}
-	return activity.Log(database, activity.ScopeProject, app.ProjectID, "Application removed", app.Name)
+	return activity.LogAs(database, actor, activity.ScopeProject, app.ProjectID, "Application removed", app.Name)
 }
 
 // resolveDirectory turns the requested directory into the stored relative form
