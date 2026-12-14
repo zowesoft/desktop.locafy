@@ -28,6 +28,21 @@ export interface Answer {
 }
 
 /**
+ * Message is one line of the saved chat, as the panel draws it.
+ */
+export interface Message {
+    "Role": string;
+    "Text": string;
+    "Tools": string[] | null;
+    "Suggestions": string[] | null;
+
+    /**
+     * Stopped marks an answer the owner ended, so its text is partial.
+     */
+    "Stopped": boolean;
+}
+
+/**
  * Provider is one choice in the assistant settings. Models are suggestions the
  * operator may replace: Locafy never assumes a name it has not been given.
  */

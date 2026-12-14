@@ -25,6 +25,8 @@ vi.mock("../../bindings/locafy.dev/desktop/internal/assistant/service", () => ({
   RemoveKey: vi.fn(),
   Ask: vi.fn(),
   Stop: vi.fn(),
+  History: vi.fn(),
+  NewChat: vi.fn(),
 }));
 
 const settings: Settings = {
@@ -50,6 +52,8 @@ function renderPanel() {
 beforeEach(() => {
   handlers.clear();
   vi.mocked(AssistantService.Settings).mockResolvedValue(settings);
+  vi.mocked(AssistantService.History).mockResolvedValue([]);
+  vi.mocked(AssistantService.NewChat).mockResolvedValue(undefined);
   vi.mocked(AssistantService.Providers).mockResolvedValue([
     {
       ID: "anthropic",
@@ -74,6 +78,46 @@ describe("AssistantPanel", () => {
     renderPanel();
 
     expect(await screen.findByText("anthropic · claude-test · 3 of 20 today")).toBeInTheDocument();
+  });
+
+  it("shows the saved chat when the panel opens", async () => {
+    vi.mocked(AssistantService.History).mockResolvedValue([
+      {
+        Role: "user",
+        Text: "how many projects?",
+        Tools: null,
+        Suggestions: null,
+        Stopped: false,
+      },
+      {
+        Role: "assistant",
+        Text: "There are four.",
+        Tools: ["locafy_list_projects"],
+        Suggestions: ["Which one is linked?"],
+        Stopped: false,
+      },
+    ]);
+
+    renderPanel();
+
+    expect(await screen.findByText("how many projects?")).toBeInTheDocument();
+    expect(await screen.findByText("There are four.")).toBeInTheDocument();
+    expect(screen.getByText("Actions: locafy_list_projects")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Which one is linked?" })).toBeInTheDocument();
+  });
+
+  it("starts a new chat from the header", async () => {
+    vi.mocked(AssistantService.History).mockResolvedValue([
+      { Role: "user", Text: "an old question?", Tools: null, Suggestions: null, Stopped: false },
+    ]);
+
+    renderPanel();
+    expect(await screen.findByText("an old question?")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("Start a new chat"));
+
+    await waitFor(() => expect(AssistantService.NewChat).toHaveBeenCalled());
+    expect(screen.queryByText("an old question?")).not.toBeInTheDocument();
   });
 
   it("shows today's count when no limit is set", async () => {

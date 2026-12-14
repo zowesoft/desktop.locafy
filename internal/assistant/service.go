@@ -92,10 +92,6 @@ type Service struct {
 	// cancel stops the answer that is running, if any.
 	mu     sync.Mutex
 	cancel context.CancelFunc
-	// history is the chat so far, kept in memory for this run. Each question
-	// carries the recent turns, so the assistant can follow the conversation.
-	historyMu sync.Mutex
-	history   []Turn
 }
 
 // NewService returns an assistant backed by database and the protected store.
@@ -292,6 +288,12 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 		offered = s.tools.List()
 	}
 
+	// The question joins the saved chat before it is sent, so a restart shows
+	// what was asked even when the provider never answers.
+	if err := s.record("user", text, nil, nil, true); err != nil {
+		return Answer{}, err
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	s.cancel = cancel
@@ -306,7 +308,9 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 	reply, used, err := s.converse(ctx, current, key, historyFor(s.past(), text), offered)
 	if ctx.Err() != nil {
 		// A stopped answer keeps the text that arrived and is not counted: the
-		// owner asked for it to end, not for a result.
+		// owner asked for it to end, not for a result. It is saved as partial,
+		// so it shows again but never joins the context.
+		_ = s.record("assistant", reply, used, nil, false)
 		return Answer{Text: reply, Provider: current.Provider, Model: current.Model, Tools: used, Stopped: true}, nil
 	}
 	if err != nil {
@@ -315,17 +319,20 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 	if err := s.countRequest(); err != nil {
 		return Answer{}, err
 	}
-	// Only a finished answer joins the chat; a stopped one is partial.
-	s.remember(text, reply)
+
+	// The follow-ups follow this answer, so they come from the model that wrote
+	// it. A failure here leaves the answer alone and shows no button.
+	suggestions := s.suggestions(ctx, current, key, text, reply)
+	if err := s.record("assistant", reply, used, suggestions, true); err != nil {
+		return Answer{}, err
+	}
 
 	return Answer{
-		Text:     reply,
-		Provider: current.Provider,
-		Model:    current.Model,
-		Tools:    used,
-		// The follow-ups follow this answer, so they come from the model that
-		// wrote it. A failure here leaves the answer alone and shows no button.
-		Suggestions: s.suggestions(ctx, current, key, text, reply),
+		Text:        reply,
+		Provider:    current.Provider,
+		Model:       current.Model,
+		Tools:       used,
+		Suggestions: suggestions,
 	}, nil
 }
 

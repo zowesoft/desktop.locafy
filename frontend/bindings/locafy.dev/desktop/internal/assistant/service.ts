@@ -23,11 +23,26 @@ export function Ask(prompt: string): $CancellablePromise<$models.Answer> {
 }
 
 /**
+ * History returns the saved chat, oldest first, so the panel shows it again
+ * after a restart.
+ */
+export function History(): $CancellablePromise<$models.Message[] | null> {
+    return $Call.ByID(2174936525);
+}
+
+/**
  * KeyStored reports whether a key exists for provider. The key itself is never
  * returned to a caller outside this package.
  */
 export function KeyStored(provider: string): $CancellablePromise<boolean> {
     return $Call.ByID(2105821181, provider);
+}
+
+/**
+ * NewChat clears the saved chat, so the next question starts without context.
+ */
+export function NewChat(): $CancellablePromise<void> {
+    return $Call.ByID(2879413181);
 }
 
 /**

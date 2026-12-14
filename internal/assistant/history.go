@@ -1,10 +1,26 @@
 package assistant
 
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
 // Turn is one finished exchange: what the owner asked and what the assistant
 // answered. Tool calls inside the exchange are not kept.
 type Turn struct {
 	Question string
 	Answer   string
+}
+
+// Message is one line of the saved chat, as the panel draws it.
+type Message struct {
+	Role        string
+	Text        string
+	Tools       []string
+	Suggestions []string
+	// Stopped marks an answer the owner ended, so its text is partial.
+	Stopped bool
 }
 
 const (
@@ -14,6 +30,8 @@ const (
 	// maxHistoryChars bounds the past by size, because one long answer can cost
 	// more than ten short ones.
 	maxHistoryChars = 12000
+	// historyRows is how many saved messages are read to find the past turns.
+	historyRows = maxHistoryTurns * 2
 )
 
 // historyFor returns the past to send with question, oldest first, ending with
@@ -40,19 +58,124 @@ func historyFor(past []Turn, question string) []Turn {
 	return append(turns, Turn{Question: question})
 }
 
-// remember keeps a finished exchange for the next question.
-func (s *Service) remember(question, answer string) {
-	s.historyMu.Lock()
-	defer s.historyMu.Unlock()
-	s.history = append(s.history, Turn{Question: question, Answer: answer})
-	if len(s.history) > maxHistoryTurns {
-		s.history = s.history[len(s.history)-maxHistoryTurns:]
+// History returns the saved chat, oldest first, so the panel shows it again
+// after a restart.
+func (s *Service) History() ([]Message, error) {
+	rows, err := s.database.Query(`
+		SELECT role, text, tools, suggestions, complete
+		FROM assistant_messages ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("read the assistant chat: %w", err)
 	}
+	defer rows.Close()
+
+	messages := []Message{}
+	for rows.Next() {
+		var (
+			message Message
+			tools   string
+			follows string
+			done    int
+		)
+		if err := rows.Scan(&message.Role, &message.Text, &tools, &follows, &done); err != nil {
+			return nil, fmt.Errorf("read the assistant chat: %w", err)
+		}
+		message.Tools = decodeList(tools)
+		message.Suggestions = decodeList(follows)
+		message.Stopped = done == 0
+		messages = append(messages, message)
+	}
+	return messages, rows.Err()
 }
 
-// past copies the kept turns, so a provider call never holds the lock.
+// NewChat clears the saved chat, so the next question starts without context.
+func (s *Service) NewChat() error {
+	if _, err := s.database.Exec(`DELETE FROM assistant_messages`); err != nil {
+		return fmt.Errorf("clear the assistant chat: %w", err)
+	}
+	return nil
+}
+
+// record saves one message. A failure is reported: the chat and the screen must
+// agree, or a restart would lose what the owner just read.
+func (s *Service) record(role, text string, tools, suggestions []string, complete bool) error {
+	done := 1
+	if !complete {
+		done = 0
+	}
+	_, err := s.database.Exec(`
+		INSERT INTO assistant_messages (role, text, tools, suggestions, complete)
+		VALUES (?, ?, ?, ?, ?)`,
+		role, text, encodeList(tools), encodeList(suggestions), done)
+	if err != nil {
+		return fmt.Errorf("save the assistant message: %w", err)
+	}
+	return nil
+}
+
+// past reads the saved chat and pairs each question with its finished answer.
+// A stopped answer is left out, because its text is partial.
 func (s *Service) past() []Turn {
-	s.historyMu.Lock()
-	defer s.historyMu.Unlock()
-	return append([]Turn{}, s.history...)
+	rows, err := s.database.Query(`
+		SELECT role, text, complete FROM assistant_messages
+		ORDER BY id DESC LIMIT ?`, historyRows)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	// Rows arrive newest first, so each user row is read after the answer it
+	// belongs to. The pairs are collected newest first and reversed at the end.
+	newest := []Turn{}
+	answer := ""
+	answerReady := false
+	for rows.Next() {
+		var (
+			role string
+			text string
+			done int
+		)
+		if err := rows.Scan(&role, &text, &done); err != nil {
+			return nil
+		}
+		switch role {
+		case "assistant":
+			answer = text
+			answerReady = done == 1
+		case "user":
+			if answerReady {
+				newest = append(newest, Turn{Question: text, Answer: answer})
+			}
+			answer = ""
+			answerReady = false
+		}
+	}
+
+	turns := make([]Turn, 0, len(newest))
+	for index := len(newest) - 1; index >= 0; index-- {
+		turns = append(turns, newest[index])
+	}
+	return turns
+}
+
+func encodeList(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
+
+func decodeList(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(value), &list); err != nil {
+		return nil
+	}
+	return list
 }

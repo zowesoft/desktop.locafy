@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Events } from "@wailsio/runtime";
-import { Send, Settings2, Sparkles, Square, Trash2, X } from "lucide-react";
+import { MessageSquarePlus, Send, Settings2, Sparkles, Square, Trash2, X } from "lucide-react";
 
 import * as AssistantService from "../../bindings/locafy.dev/desktop/internal/assistant/service";
 import type { Settings } from "../../bindings/locafy.dev/desktop/internal/assistant/models";
@@ -60,10 +60,18 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   const [keyNotice, setKeyNotice] = useState("");
   const streaming = useRef(false);
   const stopped = useRef(false);
+  // The saved chat fills the panel once, so a later answer is not overwritten.
+  const seeded = useRef(false);
 
   const settings = useQuery({
     queryKey: assistantSettingsKey,
     queryFn: () => AssistantService.Settings(),
+    enabled: open,
+  });
+
+  const history = useQuery({
+    queryKey: ["assistant", "history"],
+    queryFn: () => AssistantService.History(),
     enabled: open,
   });
 
@@ -77,6 +85,27 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     if (settings.data && !draft) setDraft(settings.data);
   }, [settings.data, draft]);
+
+  // The saved chat is shown when the panel opens, so a restart continues where
+  // it stopped. It is read once: the answers after it live in this window.
+  useEffect(() => {
+    if (!open) {
+      seeded.current = false;
+      return;
+    }
+    if (!seeded.current && history.data) {
+      seeded.current = true;
+      setMessages(
+        history.data.map((message) => ({
+          role: message.Role === "user" ? "user" : "assistant",
+          text: message.Text,
+          tools: message.Tools ?? [],
+          suggestions: message.Suggestions ?? [],
+          stopped: message.Stopped,
+        })),
+      );
+    }
+  }, [open, history.data]);
 
   // Each increment of the answer appends to the last assistant message, so the
   // text grows while the request is still running.
@@ -113,6 +142,19 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     });
     return () => off();
   }, []);
+
+  // A new chat clears the saved chat and the window, so the next question
+  // starts without context.
+  const newChat = useMutation({
+    mutationFn: () => AssistantService.NewChat(),
+    onSuccess: () => {
+      seeded.current = true;
+      setMessages([]);
+      setFailure("");
+      setFailedPrompt("");
+      queryClient.setQueryData(["assistant", "history"], []);
+    },
+  });
 
   const saveSettings = useMutation({
     mutationFn: (next: Settings) => AssistantService.SaveSettings(next),
@@ -253,6 +295,15 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
             onClick={() => setShowSettings((value) => !value)}
           >
             <Settings2 className="size-4" />
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Start a new chat"
+            disabled={sending || newChat.isPending}
+            onClick={() => newChat.mutate()}
+          >
+            <MessageSquarePlus className="size-4" />
           </Button>
           <Button size="sm" variant="ghost" aria-label="Close the assistant" onClick={onClose}>
             <X className="size-4" />

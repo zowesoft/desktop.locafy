@@ -8,6 +8,7 @@ export {
 
 export type {
     Answer,
+    Message,
     Provider,
     Settings,
     ToolRunner

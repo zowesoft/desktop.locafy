@@ -500,3 +500,105 @@ func TestHistoryIsBoundedByCountAndSize(t *testing.T) {
 		t.Fatalf("turns = %q, want the oversized turn dropped", got)
 	}
 }
+
+// askServer answers every streamed question with a fixed text and records the
+// body of the last one.
+func askServer(t *testing.T, answer string, seen *string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(body, []byte(`"stream":true`)) {
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"[]"}}]}`)
+			return
+		}
+		*seen = string(body)
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", answer)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestTheChatIsSavedAndUsedByANewService(t *testing.T) {
+	seen := ""
+	server := askServer(t, "There are four projects.", &seen)
+	database := openDatabase(t)
+	store := memoryStore{}
+
+	setup := func(service *Service) {
+		service.endpoint = func(string, string) string { return server.URL }
+		if _, err := service.SaveSettings(Settings{Provider: ProviderOpenAI, Model: "gpt-test"}); err != nil {
+			t.Fatalf("save settings: %v", err)
+		}
+		if err := service.SaveKey(ProviderOpenAI, "sk-test"); err != nil {
+			t.Fatalf("save key: %v", err)
+		}
+	}
+
+	first := NewService(database, store, nil)
+	setup(first)
+	if _, err := first.Ask("how many projects are there?"); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+
+	// A second service on the same database is what a restart gives.
+	second := NewService(database, store, nil)
+	setup(second)
+	history, err := second.History()
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(history) != 2 || history[0].Role != "user" || history[1].Role != "assistant" {
+		t.Fatalf("history = %+v, want the question and the answer", history)
+	}
+	if history[0].Text != "how many projects are there?" || history[1].Text != "There are four projects." {
+		t.Fatalf("history text = %q %q", history[0].Text, history[1].Text)
+	}
+	if history[1].Stopped {
+		t.Fatal("the saved answer is marked stopped")
+	}
+
+	if _, err := second.Ask("and which one is linked?"); err != nil {
+		t.Fatalf("second ask: %v", err)
+	}
+	if !strings.Contains(seen, "how many projects are there?") || !strings.Contains(seen, "There are four projects.") {
+		t.Fatalf("request = %q, want the saved chat in it", seen)
+	}
+}
+
+func TestANewChatClearsTheSavedChat(t *testing.T) {
+	seen := ""
+	server := askServer(t, "Done.", &seen)
+	store := memoryStore{}
+	service := NewService(openDatabase(t), store, nil)
+	service.endpoint = func(string, string) string { return server.URL }
+	if _, err := service.SaveSettings(Settings{Provider: ProviderOpenAI, Model: "gpt-test"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := service.SaveKey(ProviderOpenAI, "sk-test"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+
+	if _, err := service.Ask("an old question?"); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if err := service.NewChat(); err != nil {
+		t.Fatalf("new chat: %v", err)
+	}
+
+	history, err := service.History()
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(history) != 0 {
+		t.Fatalf("history = %+v, want an empty chat", history)
+	}
+
+	seen = ""
+	if _, err := service.Ask("a new question?"); err != nil {
+		t.Fatalf("ask after new chat: %v", err)
+	}
+	if strings.Contains(seen, "an old question?") {
+		t.Fatalf("request = %q, want the cleared chat not to be sent", seen)
+	}
+}
