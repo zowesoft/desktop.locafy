@@ -678,6 +678,62 @@ func TestANewChatKeepsTheOldOneInThePicker(t *testing.T) {
 	}
 }
 
+func TestEveryProviderGetsTheSystemPrompt(t *testing.T) {
+	cases := []struct {
+		provider string
+		path     string
+		key      string
+		want     string
+	}{
+		{ProviderAnthropic, "/messages", "sk-ant-test", `"system":"You are the Locafy assistant`},
+		{ProviderOpenAI, "/chat/completions", "sk-test", `"role":"system"`},
+		{ProviderGoogle, "/v1beta", "google-key", `"systemInstruction"`},
+	}
+	for _, test := range cases {
+		t.Run(test.provider, func(t *testing.T) {
+			body := ""
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				// The suggestion request that follows carries no system prompt.
+				if strings.Contains(string(raw), "You are the Locafy assistant") {
+					body = string(raw)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
+			}))
+			defer server.Close()
+
+			service := NewService(openDatabase(t), memoryStore{}, nil)
+			service.endpoint = func(string, string) string { return server.URL + test.path }
+			if _, err := service.SaveSettings(Settings{Provider: test.provider, Model: "test-model"}); err != nil {
+				t.Fatalf("save settings: %v", err)
+			}
+			if err := service.SaveKey(test.provider, test.key); err != nil {
+				t.Fatalf("save key: %v", err)
+			}
+			// The answer itself is not what this test reads.
+			_, _ = service.Ask("hi")
+
+			if body == "" {
+				t.Fatal("the provider got no request")
+			}
+			for _, want := range []string{
+				"read only",
+				"cannot be undone",
+				"locafy_delete_project",
+				"locafy_read_logs",
+			} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("request = %q, want the system prompt to name %q", body, want)
+				}
+			}
+			if !strings.Contains(body, test.want) {
+				t.Fatalf("request = %q, want %q", body, test.want)
+			}
+		})
+	}
+}
+
 func TestAQuestionWithoutAnAnswerIsDroppedAndNotSent(t *testing.T) {
 	calls, seen := 0, ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

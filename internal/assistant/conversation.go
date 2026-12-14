@@ -17,6 +17,22 @@ import (
 // after this many rounds instead of looping forever.
 const maxToolRounds = 6
 
+// systemPrompt tells the model what it is and groups its tools by job, so it
+// picks a tool from the group it needs instead of reading every description. It
+// also says plainly which actions change the machine.
+const systemPrompt = `You are the Locafy assistant for this machine. Answer in short, plain sentences.
+
+Your tools, by job:
+- Look (read only, change nothing): locafy_status, locafy_list_projects, locafy_get_project, locafy_list_applications, locafy_list_services, locafy_list_domains, locafy_read_logs, locafy_list_activity, locafy_list_recipes, locafy_scaffold_status.
+- Make (change this machine): locafy_create_project, locafy_import_project, locafy_add_application, locafy_scaffold, locafy_assign_domain.
+- Run (change this machine): locafy_start_project, locafy_stop_project, locafy_restart_project, locafy_start_application, locafy_stop_application, locafy_restart_application, locafy_start_service, locafy_stop_service, locafy_restart_service, locafy_cancel_scaffold.
+- Remove (change this machine, and cannot be undone): locafy_delete_project, locafy_delete_application, locafy_remove_domain, locafy_discard_scaffold.
+
+Read with the Look tools before you say what is true, and do not guess counts or states.
+Before a Remove tool, say exactly what will go and wait for the owner to agree.
+A linked project keeps its folder: deleting it removes only the Locafy record.
+Say which actions you took.`
+
 // converse asks the chosen provider, runs the tools it asks for, and asks again
 // until it answers in text. Every piece of text is emitted as it arrives and
 // every tool call is announced, so the panel can show what was done.
@@ -122,7 +138,8 @@ type openAIToolCall struct {
 
 func (s *Service) converseOpenAI(ctx context.Context, current Settings, key string, turns []Turn, tools []Tool) (string, []string, error) {
 	endpoint := s.endpoint(current.Provider, current.BaseURL)
-	messages := make([]map[string]any, 0, len(turns)*2)
+	messages := make([]map[string]any, 0, len(turns)*2+1)
+	messages = append(messages, map[string]any{"role": "system", "content": systemPrompt})
 	for _, turn := range turns {
 		messages = append(messages, map[string]any{"role": "user", "content": turn.Question})
 		if turn.Answer != "" {
@@ -280,6 +297,7 @@ func (s *Service) converseAnthropic(ctx context.Context, current Settings, key s
 		}
 		body := map[string]any{
 			"model": current.Model, "max_tokens": 2048, "stream": true, "messages": messages,
+			"system": systemPrompt,
 		}
 		if len(tools) > 0 {
 			declarations := make([]map[string]any, 0, len(tools))
@@ -416,7 +434,10 @@ func (s *Service) converseGoogle(ctx context.Context, current Settings, key stri
 		if err := ctx.Err(); err != nil {
 			return text.String(), used, err
 		}
-		body := map[string]any{"contents": contents}
+		body := map[string]any{
+			"contents":          contents,
+			"systemInstruction": map[string]any{"parts": []any{map[string]any{"text": systemPrompt}}},
+		}
 		if len(tools) > 0 {
 			declarations := make([]map[string]any, 0, len(tools))
 			for _, tool := range tools {
