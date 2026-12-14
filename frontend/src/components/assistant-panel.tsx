@@ -426,8 +426,10 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
               )}
             </div>
           ))}
+          {/* A provider error can be a long string with no spaces, such as a
+              JSON body or a URL, so it must be allowed to break anywhere. */}
           {failure && (
-            <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            <div className="min-w-0 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm break-words [overflow-wrap:anywhere] text-destructive">
               {failure}
             </div>
           )}
