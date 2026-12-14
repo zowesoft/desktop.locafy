@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { AssistantMarkdown } from "./assistant-markdown";
 
 export const assistantSettingsKey = ["assistant", "settings"] as const;
 
@@ -427,9 +428,15 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
                   <span className="text-xs text-muted-foreground">streaming…</span>
                 )}
               </div>
-              <p className="whitespace-pre-wrap break-words">
-                {message.text || (message.role === "assistant" ? "…" : "")}
-              </p>
+              {message.role === "assistant" ? (
+                message.text ? (
+                  <AssistantMarkdown text={message.text} />
+                ) : (
+                  <p>…</p>
+                )
+              ) : (
+                <p className="whitespace-pre-wrap break-words">{message.text}</p>
+              )}
               {message.tools && message.tools.length > 0 && (
                 <p className="mt-1 text-xs text-muted-foreground">
                   Actions: {message.tools.join(", ")}
