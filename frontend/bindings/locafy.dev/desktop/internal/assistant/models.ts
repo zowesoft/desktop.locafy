@@ -82,6 +82,8 @@ export interface Settings {
 }
 
 /**
- * ToolRunner is the tool surface the assistant offers to a model.
+ * ToolRunner is the tool surface the assistant offers to a model. Call takes
+ * the answer's context, so Stop cancels a tool that is waiting or running
+ * (a terminal command awaiting approval, or running, ends with the answer).
  */
 export type ToolRunner = any;

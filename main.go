@@ -156,7 +156,7 @@ func run() error {
 	})
 	// The assistant acts through the tools the CLI and the MCP server use, and
 	// every write it makes is recorded as `assistant` (ADR-0027).
-	assistantService.SetTools(assistant.NewEngineTools())
+	assistantService.SetTools(assistant.NewEngineToolsWithMaintenance(database))
 	// The vendors are re-read on a timer so a screen visit does not have to make
 	// the process wait on the network, and a vendor that failed at startup is
 	// retried without one.

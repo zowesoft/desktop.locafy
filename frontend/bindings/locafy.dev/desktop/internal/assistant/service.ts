@@ -15,6 +15,13 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * ApproveCommand is the panel binding that lets one pending command run.
+ */
+export function ApproveCommand(id: string): $CancellablePromise<boolean> {
+    return $Call.ByID(1348183569, id);
+}
+
+/**
  * Ask sends one prompt and forwards the answer as it arrives, then returns the
  * whole reply. Each increment is emitted as EventDelta.
  */
@@ -65,6 +72,14 @@ export function OpenChat(id: string): $CancellablePromise<$models.Message[] | nu
  */
 export function Providers(): $CancellablePromise<$models.Provider[] | null> {
     return $Call.ByID(906284771);
+}
+
+/**
+ * RefuseCommand is the panel binding that stops one pending command. The
+ * command does not run, and the model reads the refusal as the tool result.
+ */
+export function RefuseCommand(id: string): $CancellablePromise<boolean> {
+    return $Call.ByID(3771996628, id);
 }
 
 /**

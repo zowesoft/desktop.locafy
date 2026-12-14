@@ -76,6 +76,13 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   // The message that failed, so a click on Try again can send it once more.
   const [failedPrompt, setFailedPrompt] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  // A terminal command waiting for the owner to agree. The exact command and
+  // folder are shown between the chat and the input, so nothing runs unseen.
+  const [pendingApproval, setPendingApproval] = useState<{
+    id: string;
+    command: string;
+    directory: string;
+  } | null>(null);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
   const [keyNotice, setKeyNotice] = useState("");
@@ -83,6 +90,14 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   const stopped = useRef(false);
   // The saved chat fills the panel once, so a later answer is not overwritten.
   const seeded = useRef(false);
+  // The chat list itself. It scrolls to the bottom when the panel opens and
+  // when a new message is sent, so the newest line is always in view.
+  const chatRef = useRef<HTMLDivElement>(null);
+  // True while the chat list follows the newest message. Opening the panel
+  // and sending a message switch it on. It stays on while an answer streams
+  // in, even as the text grows past the visible area. Only a scroll away
+  // from the bottom by the reader switches it off.
+  const pinnedToBottom = useRef(true);
 
   const settings = useQuery({
     queryKey: assistantSettingsKey,
@@ -115,6 +130,8 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
 
   // The saved chat is shown when the panel opens, so a restart continues where
   // it stopped. It is read once: the answers after it live in this window.
+  // Opening always lands at the newest message: the first open and every
+  // later open of this panel.
   useEffect(() => {
     if (!open) {
       seeded.current = false;
@@ -124,7 +141,33 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
       seeded.current = true;
       setMessages(toMessages(history.data));
     }
+    pinnedToBottom.current = true;
   }, [open, history.data]);
+
+  // Scroll to the bottom after a message change while following, when the
+  // panel just opened, after a send, or at any point while the answer
+  // streams in, even when the grown text passes the visible area.
+  useEffect(() => {
+    const list = chatRef.current;
+    if (!list) return;
+    if (pinnedToBottom.current) {
+      list.scrollTop = list.scrollHeight;
+    }
+  }, [messages, failure, open, pendingApproval]);
+
+  // The reader ends following only by scrolling away from the bottom.
+  // Scrolling back to the bottom resumes following, so later streamed text
+  // is shown again.
+  useEffect(() => {
+    const list = chatRef.current;
+    if (!list) return;
+    const onScroll = () => {
+      const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
+      pinnedToBottom.current = distance < 8;
+    };
+    list.addEventListener("scroll", onScroll);
+    return () => list.removeEventListener("scroll", onScroll);
+  }, []);
 
   // Each increment of the answer appends to the last assistant message, so the
   // text grows while the request is still running.
@@ -161,6 +204,40 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     });
     return () => off();
   }, []);
+
+  // A terminal command waits here until the owner agrees. The event carries
+  // the exact command and folder, and the panel pins to the bottom so the
+  // prompt is seen at once.
+  useEffect(() => {
+    const off = Events.On("assistant:approval", (event) => {
+      const payload = event.data as { id?: string; command?: string; directory?: string } | undefined;
+      if (!payload?.id || !payload.command) return;
+      pinnedToBottom.current = true;
+      setPendingApproval({
+        id: payload.id,
+        command: payload.command,
+        directory: payload.directory ?? "",
+      });
+    });
+    return () => off();
+  }, []);
+
+  // Answering clears the prompt at once. The gate on the other side wakes
+  // and runs or refuses the command, and the model reads the outcome.
+  async function answerApproval(agreed: boolean) {
+    const pending = pendingApproval;
+    if (!pending) return;
+    setPendingApproval(null);
+    try {
+      if (agreed) {
+        await AssistantService.ApproveCommand(pending.id);
+      } else {
+        await AssistantService.RefuseCommand(pending.id);
+      }
+    } catch {
+      // The answer already settled; the prompt is gone either way.
+    }
+  }
 
   // A new chat opens an empty chat. The earlier chats stay in the picker.
   const newChat = useMutation({
@@ -228,6 +305,9 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     setPrompt("");
     setSending(true);
     streaming.current = true;
+    // Sending pins the list to the bottom for the sent message and for the
+    // whole answer that follows, even if the reader had scrolled up.
+    pinnedToBottom.current = true;
     setMessages((current) => [
       ...current,
       { role: "user", text },
@@ -505,7 +585,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
           </section>
         )}
 
-        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
+        <div ref={chatRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
           {messages.length === 0 && (
             <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center">
               <p className="text-sm font-medium">Ask about this machine</p>
@@ -590,6 +670,39 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
             </div>
           )}
         </div>
+
+        {pendingApproval && (
+          <section
+            aria-label="Approve a terminal command"
+            className="space-y-2 border-t border-border bg-muted/20 px-4 py-3"
+          >
+            <p className="text-sm font-medium">Run this command?</p>
+            <pre className="overflow-x-auto rounded-md border border-border bg-background px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap">
+              {pendingApproval.command}
+            </pre>
+            {pendingApproval.directory && (
+              <p className="text-xs break-all text-muted-foreground">
+                In folder: {pendingApproval.directory}
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">
+              A shell command can reach anywhere on this machine, not only this folder. Nothing
+              runs until you agree.
+            </p>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => void answerApproval(true)}>
+                Run command
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void answerApproval(false)}
+              >
+                Refuse
+              </Button>
+            </div>
+          </section>
+        )}
 
         <footer className="border-t border-border px-4 py-3">
           <div className="flex items-end gap-2">

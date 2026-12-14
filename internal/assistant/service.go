@@ -29,10 +29,12 @@ const (
 )
 
 // EventDelta carries one piece of a streamed answer. EventTool carries one
-// action the assistant takes, so the panel can show it.
+// action the assistant takes, so the panel can show it. EventApproval carries
+// one terminal command waiting for the owner's answer.
 const (
-	EventDelta = "assistant:delta"
-	EventTool  = "assistant:tool"
+	EventDelta    = "assistant:delta"
+	EventTool     = "assistant:tool"
+	EventApproval = "assistant:approval"
 )
 
 // ErrNoKey means no key is stored for the chosen provider.
@@ -89,6 +91,9 @@ type Service struct {
 	// tools is the surface offered to the model: the same tools the MCP server
 	// and the CLI use. Writes are on by default.
 	tools ToolRunner
+	// approvals gates terminal commands: nothing runs until the owner agrees
+	// in the panel. nil means no command may run.
+	approvals *approvals
 	// cancel stops the answer that is running, if any.
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -108,6 +113,7 @@ func NewService(database *sql.DB, store credentials.Store, emit func(name string
 		emit:     emit,
 		client:   &http.Client{Timeout: 5 * time.Minute},
 		endpoint: resolveEndpoint,
+		approvals: newApprovals(emit),
 	}
 }
 
@@ -128,6 +134,12 @@ func (s *Service) Stop() error {
 // only, which is how the tests run a stub model.
 func (s *Service) SetTools(tools ToolRunner) {
 	s.tools = tools
+	// A terminal command runs only with the owner's agreement in the panel,
+	// so the gate rides with the tool surface: an unwired surface leaves the
+	// gate empty and every command is refused.
+	if engine, ok := tools.(*EngineTools); ok && engine != nil && engine.Maintenance != nil {
+		engine.Maintenance.approvals = s.approvals
+	}
 }
 
 // Providers lists the choices the settings screen offers.

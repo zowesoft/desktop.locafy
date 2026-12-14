@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,7 +29,7 @@ func (s *stubTools) List() []Tool {
 	}}
 }
 
-func (s *stubTools) Call(name string, args map[string]any) (string, error) {
+func (s *stubTools) Call(_ context.Context, name string, args map[string]any) (string, error) {
 	s.calls = append(s.calls, name)
 	s.args = append(s.args, args)
 	return s.answers[name], nil
@@ -152,7 +153,7 @@ func TestTheAssistantActsWithTheEngineToolsAsAssistant(t *testing.T) {
 	tools := &EngineTools{Dial: func() (*mcp.Client, error) {
 		return &mcp.Client{BaseURL: engine.URL, Token: "token", Actor: "assistant", HTTP: engine.Client()}, nil
 	}}
-	answer, err := tools.Call("locafy_list_projects", map[string]any{})
+	answer, err := tools.Call(context.Background(), "locafy_list_projects", map[string]any{})
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}

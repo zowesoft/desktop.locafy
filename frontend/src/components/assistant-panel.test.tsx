@@ -29,6 +29,8 @@ vi.mock("../../bindings/locafy.dev/desktop/internal/assistant/service", () => ({
   NewChat: vi.fn(),
   Chats: vi.fn(),
   OpenChat: vi.fn(),
+  ApproveCommand: vi.fn(),
+  RefuseCommand: vi.fn(),
 }));
 
 const settings: Settings = {
@@ -44,11 +46,25 @@ function renderPanel() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
   });
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <AssistantPanel open onClose={() => {}} />
     </QueryClientProvider>,
   );
+}
+
+// jsdom has no layout, so the chat list reports no height. Give it one, so a
+// scroll to the bottom means scrollTop becomes the full height. The height
+// can grow, as it does when streamed text passes the visible area.
+function fakeChatHeight(panel: HTMLElement) {
+  const list = panel.querySelector<HTMLElement>(".overflow-y-auto");
+  if (!list) throw new Error("chat list not found");
+  let height = 500;
+  Object.defineProperties(list, {
+    scrollHeight: { configurable: true, get: () => height },
+    clientHeight: { configurable: true, get: () => 100 },
+  });
+  return { list, grow: (next: number) => { height = next; } };
 }
 
 beforeEach(() => {
@@ -82,6 +98,8 @@ beforeEach(() => {
     Stopped: false,
     Suggestions: ["What is running now?"],
   });
+  vi.mocked(AssistantService.ApproveCommand).mockResolvedValue(true);
+  vi.mocked(AssistantService.RefuseCommand).mockResolvedValue(true);
 });
 
 describe("AssistantPanel", () => {
@@ -115,6 +133,114 @@ describe("AssistantPanel", () => {
     expect(await screen.findByText("There are four.")).toBeInTheDocument();
     expect(screen.getByText("Actions: locafy_list_projects")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Which one is linked?" })).toBeInTheDocument();
+  });
+
+  it("scrolls to the newest message when the panel opens the first time", async () => {
+    vi.mocked(AssistantService.History).mockResolvedValue([
+      { Role: "user", Text: "how many projects?", Tools: null, Suggestions: null, Stopped: false },
+      { Role: "assistant", Text: "There are four.", Tools: null, Suggestions: null, Stopped: false },
+    ]);
+    const { container } = renderPanel();
+    const { list } = fakeChatHeight(container);
+    list.scrollTop = 0;
+
+    expect(await screen.findByText("There are four.")).toBeInTheDocument();
+    await waitFor(() => expect(list.scrollTop).toBe(500));
+  });
+
+  it("scrolls to the bottom when a new message is sent", async () => {
+    const { container } = renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+    const { list } = fakeChatHeight(container);
+    list.scrollTop = 0;
+
+    fireEvent.change(screen.getByLabelText("Message the assistant"), {
+      target: { value: "Say hello" },
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    expect(await screen.findByText("Say hello")).toBeInTheDocument();
+    await waitFor(() => expect(list.scrollTop).toBe(500));
+  });
+
+  it("keeps following as the answer streams in after a send", async () => {
+    type Answer = Awaited<ReturnType<typeof AssistantService.Ask>>;
+    let finish: (answer: Answer) => void = () => {};
+    vi.mocked(AssistantService.Ask).mockReturnValue(
+      new Promise<Answer>((resolve) => {
+        finish = resolve;
+      }) as ReturnType<typeof AssistantService.Ask>,
+    );
+    const { container } = renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+    const { list, grow } = fakeChatHeight(container);
+    list.scrollTop = 0;
+
+    fireEvent.change(screen.getByLabelText("Message the assistant"), {
+      target: { value: "Tell a long story" },
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+    await waitFor(() => expect(list.scrollTop).toBe(500));
+
+    // The text grows past the visible area. Each step moves the bottom.
+    grow(900);
+    act(() => handlers.get("assistant:delta")?.({ data: { text: "First part. " } }));
+    await waitFor(() => expect(list.scrollTop).toBe(900));
+
+    grow(1400);
+    act(() => handlers.get("assistant:delta")?.({ data: { text: "Second part." } }));
+    await waitFor(() => expect(list.scrollTop).toBe(1400));
+
+    act(() =>
+      finish({
+        Text: "First part. Second part.",
+        Provider: "anthropic",
+        Model: "claude-test",
+        Tools: [],
+        Stopped: false,
+        Suggestions: [],
+      }),
+    );
+    await waitFor(() => expect(list.scrollTop).toBe(1400));
+  });
+
+  it("stops following when the reader scrolls up", async () => {
+    type Answer = Awaited<ReturnType<typeof AssistantService.Ask>>;
+    let finish: (answer: Answer) => void = () => {};
+    vi.mocked(AssistantService.Ask).mockReturnValue(
+      new Promise<Answer>((resolve) => {
+        finish = resolve;
+      }) as ReturnType<typeof AssistantService.Ask>,
+    );
+    const { container } = renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+    const { list, grow } = fakeChatHeight(container);
+
+    fireEvent.change(screen.getByLabelText("Message the assistant"), {
+      target: { value: "Tell a long story" },
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+    await waitFor(() => expect(list.scrollTop).toBe(500));
+
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+
+    grow(900);
+    act(() => handlers.get("assistant:delta")?.({ data: { text: "More text" } }));
+    await screen.findByText(/More text/);
+    expect(list.scrollTop).toBe(0);
+
+    act(() =>
+      finish({
+        Text: "More text",
+        Provider: "anthropic",
+        Model: "claude-test",
+        Tools: [],
+        Stopped: false,
+        Suggestions: [],
+      }),
+    );
+    await screen.findByText("More text");
   });
 
   it("opens an earlier chat from the saved list", async () => {
@@ -395,5 +521,42 @@ describe("AssistantPanel", () => {
 
     await waitFor(() => expect(AssistantService.Ask).toHaveBeenCalledTimes(2));
     expect(AssistantService.Ask).toHaveBeenLastCalledWith("Say hello");
+  });
+
+  it("shows the exact terminal command and runs it only after approval", async () => {
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    act(() =>
+      handlers.get("assistant:approval")?.({
+        data: { id: "a1", command: "echo hi && rm -rf build", directory: "C:\\Projects\\Demo" },
+      }),
+    );
+
+    expect(await screen.findByText("echo hi && rm -rf build")).toBeInTheDocument();
+    expect(screen.getByText(/In folder:/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+
+    await waitFor(() => expect(AssistantService.ApproveCommand).toHaveBeenCalledWith("a1"));
+    expect(AssistantService.RefuseCommand).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText("echo hi && rm -rf build")).not.toBeInTheDocument());
+  });
+
+  it("refuses a terminal command when the owner refuses", async () => {
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    act(() =>
+      handlers.get("assistant:approval")?.({
+        data: { id: "a2", command: "netstat -ano", directory: "C:\\Projects\\Demo" },
+      }),
+    );
+
+    expect(await screen.findByText("netstat -ano")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refuse" }));
+
+    await waitFor(() => expect(AssistantService.RefuseCommand).toHaveBeenCalledWith("a2"));
+    expect(AssistantService.ApproveCommand).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText("netstat -ano")).not.toBeInTheDocument());
   });
 });

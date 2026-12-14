@@ -11,6 +11,10 @@ import (
 	"syscall"
 )
 
+// HideConsole does nothing off Windows, where a command has no console
+// window to hide.
+func HideConsole(command *exec.Cmd) {}
+
 // CommandFor runs an executable with an argv, in its own process group so a
 // stop reaches the children a server starts.
 func CommandFor(ctx context.Context, bin string, args []string) *exec.Cmd {

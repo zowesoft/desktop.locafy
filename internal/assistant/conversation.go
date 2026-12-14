@@ -27,10 +27,12 @@ Your tools, by job:
 - Make (change this machine): locafy_create_project, locafy_import_project, locafy_add_application, locafy_scaffold, locafy_assign_domain.
 - Run (change this machine): locafy_start_project, locafy_stop_project, locafy_restart_project, locafy_start_application, locafy_stop_application, locafy_restart_application, locafy_start_service, locafy_stop_service, locafy_restart_service, locafy_cancel_scaffold.
 - Remove (change this machine, and cannot be undone): locafy_delete_project, locafy_delete_application, locafy_remove_domain, locafy_discard_scaffold.
+- Machine (this app only, never leaves it): locafy_find_port_owner (who holds a port), locafy_clean_project_folders (sweep build folders from a stopped project; list first, delete only after the owner agrees), locafy_run_terminal_command (run one shell command and return its output; curl --resolve proves proxy routing without editing hosts; the exact command is shown to the owner first and runs only after the owner agrees, so a refusal means nothing ran).
 
 Read with the Look tools before you say what is true, and do not guess counts or states.
 Before a Remove tool, say exactly what will go and wait for the owner to agree.
 A linked project keeps its folder: deleting it removes only the Locafy record.
+When a port is taken, find its owner with locafy_find_port_owner first. Then start with that port argument: locafy_start_project or locafy_start_application with port set to a free port. A project port is only for a project with one runnable application; more than one runnable application cannot share one port, so use locafy_start_application for each one instead. Locafy rewrites the start command to the new port and starts it. Never delete and re-add an application just to change its port, and never stop a process Locafy did not start.
 Say which actions you took.`
 
 // converse asks the chosen provider, runs the tools it asks for, and asks again
@@ -58,7 +60,7 @@ func toolWrites(tools []Tool) map[string]bool {
 // runTool runs one call and answers with the text the model reads back. A
 // refusal is returned as an error object rather than aborting the answer: the
 // model can explain the failure from the engine's own message.
-func (s *Service) runTool(name string, arguments map[string]any, writes map[string]bool, used *[]string) string {
+func (s *Service) runTool(ctx context.Context, name string, arguments map[string]any, writes map[string]bool, used *[]string) string {
 	*used = append(*used, name)
 	write := writes[name]
 	if s.emit != nil {
@@ -67,7 +69,7 @@ func (s *Service) runTool(name string, arguments map[string]any, writes map[stri
 	if s.tools == nil {
 		return `{"error":"this build offers no tools"}`
 	}
-	answer, err := s.tools.Call(name, arguments)
+	answer, err := s.tools.Call(ctx, name, arguments)
 	if err != nil {
 		message, _ := json.Marshal(map[string]string{"error": err.Error()})
 		if s.emit != nil {
@@ -260,7 +262,7 @@ func (s *Service) converseOpenAI(ctx context.Context, current Settings, key stri
 			if err := json.Unmarshal([]byte(call.Arguments.String()), &arguments); err != nil || arguments == nil {
 				arguments = map[string]any{}
 			}
-			result := s.runTool(call.Name, arguments, writes, &used)
+			result := s.runTool(ctx, call.Name, arguments, writes, &used)
 			messages = append(messages, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": result})
 		}
 	}
@@ -385,7 +387,7 @@ func (s *Service) converseAnthropic(ctx context.Context, current Settings, key s
 			}
 			results = append(results, map[string]any{
 				"type": "tool_result", "tool_use_id": call.ID,
-				"content": s.runTool(call.Name, input, writes, &used),
+				"content": s.runTool(ctx, call.Name, input, writes, &used),
 			})
 		}
 		messages = append(messages, map[string]any{"role": "user", "content": results})
@@ -513,7 +515,7 @@ func (s *Service) converseGoogle(ctx context.Context, current Settings, key stri
 
 		responseParts := []any{}
 		for _, call := range calls {
-			result := s.runTool(call.Name, call.Args, writes, &used)
+			result := s.runTool(ctx, call.Name, call.Args, writes, &used)
 			var parsed any
 			if json.Unmarshal([]byte(result), &parsed) != nil {
 				parsed = map[string]any{"result": result}

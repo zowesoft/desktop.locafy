@@ -24,6 +24,13 @@ const createNoWindow = 0x08000000
 // stillActive is the exit code Windows reports while a process is running.
 const stillActive = 259
 
+// HideConsole stops a command from showing a console window. It uses the
+// same settings as CommandFor, so a command Locafy builds itself (the
+// assistant terminal shell) stays hidden too.
+func HideConsole(command *exec.Cmd) {
+	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+}
+
 // CommandFor runs an executable with an argv. Windows installers such as
 // composer and the Laravel installer are .bat shims, which Go cannot execute
 // directly, so only those go through cmd.exe — with a fixed argv that never
