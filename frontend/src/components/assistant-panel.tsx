@@ -111,7 +111,6 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
       queryClient.setQueryData(assistantSettingsKey, saved);
       setFailure("");
     },
-    onError: (error: Error) => setFailure(error.message),
   });
 
   const saveKey = useMutation({
@@ -195,6 +194,15 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   const current = settings.data;
   const provider = providers.data?.find((entry) => entry.ID === draft?.Provider);
   const needsBaseURL = provider?.NeedsBaseURL ?? draft?.Provider === "openai-compatible";
+  // The header shows the stored choices, so the form says when it holds
+  // something else. Without this, a new provider looks ignored until saved.
+  const unsaved =
+    !!draft &&
+    !!current &&
+    (draft.Provider !== current.Provider ||
+      draft.Model !== current.Model ||
+      draft.BaseURL !== current.BaseURL ||
+      draft.DailyLimit !== current.DailyLimit);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -245,7 +253,20 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
                   id="assistant-provider"
                   className="h-8 w-full rounded-md border border-border bg-card px-2 text-sm"
                   value={draft.Provider}
-                  onChange={(event) => setDraft({ ...draft, Provider: event.target.value })}
+                  onChange={(event) => {
+                    const chosen = event.target.value;
+                    // A base URL is only shown for the providers that need one.
+                    // Clear it on the others, so a hidden address cannot route
+                    // the next request somewhere the owner cannot see.
+                    const needsURL =
+                      providers.data?.find((entry) => entry.ID === chosen)?.NeedsBaseURL ??
+                      chosen === "openai-compatible";
+                    setDraft({
+                      ...draft,
+                      Provider: chosen,
+                      BaseURL: needsURL ? draft.BaseURL : "",
+                    });
+                  }}
                 >
                   {(providers.data ?? []).map((entry) => (
                     <option key={entry.ID} value={entry.ID}>
@@ -339,8 +360,19 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">
-                {provider?.KeyHint ? `A key comes from ${provider.KeyHint}.` : ""}
+              <p
+                className={cn(
+                  "text-xs",
+                  saveSettings.isError ? "text-destructive" : "text-muted-foreground",
+                )}
+              >
+                {saveSettings.isError
+                  ? saveSettings.error.message
+                  : unsaved
+                    ? "These choices are not saved yet."
+                    : provider?.KeyHint
+                      ? `A key comes from ${provider.KeyHint}.`
+                      : ""}
               </p>
               <Button
                 size="sm"

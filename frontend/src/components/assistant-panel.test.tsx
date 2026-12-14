@@ -168,6 +168,76 @@ describe("AssistantPanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("says when the settings form holds something not yet saved", async () => {
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    fireEvent.click(screen.getByLabelText("Assistant settings"));
+    fireEvent.change(await screen.findByLabelText("Model"), {
+      target: { value: "claude-other" },
+    });
+
+    expect(screen.getByText("These choices are not saved yet.")).toBeInTheDocument();
+    // The header keeps the stored choices until the form is saved.
+    expect(screen.getByText("anthropic · claude-test · 3 of 20 today")).toBeInTheDocument();
+  });
+
+  it("does not keep a hidden base URL when the provider stops needing one", async () => {
+    vi.mocked(AssistantService.Settings).mockResolvedValue({
+      ...settings,
+      Provider: "openai-compatible",
+      Model: "stub",
+      BaseURL: "http://127.0.0.1:9123/v1",
+    });
+    vi.mocked(AssistantService.Providers).mockResolvedValue([
+      { ID: "anthropic", Label: "Anthropic", Models: [], NeedsBaseURL: false, KeyHint: "" },
+      {
+        ID: "openai-compatible",
+        Label: "OpenAI-compatible",
+        Models: [],
+        NeedsBaseURL: true,
+        KeyHint: "",
+      },
+    ]);
+    vi.mocked(AssistantService.SaveSettings).mockResolvedValue({
+      ...settings,
+      Provider: "anthropic",
+      Model: "claude-test",
+      BaseURL: "",
+    });
+
+    renderPanel();
+    await screen.findByText("openai-compatible · stub · 3 of 20 today");
+
+    fireEvent.click(screen.getByLabelText("Assistant settings"));
+    fireEvent.change(await screen.findByLabelText("Provider"), {
+      target: { value: "anthropic" },
+    });
+    fireEvent.click(screen.getByText("Save settings"));
+
+    await waitFor(() =>
+      expect(AssistantService.SaveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ Provider: "anthropic", BaseURL: "" }),
+      ),
+    );
+  });
+
+  it("shows a save error next to the settings button", async () => {
+    vi.mocked(AssistantService.SaveSettings).mockRejectedValue(
+      new Error("an OpenAI-compatible endpoint needs its base URL"),
+    );
+
+    renderPanel();
+    await screen.findByText("anthropic · claude-test · 3 of 20 today");
+
+    fireEvent.click(screen.getByLabelText("Assistant settings"));
+    fireEvent.click(await screen.findByText("Save settings"));
+
+    expect(
+      await screen.findByText("an OpenAI-compatible endpoint needs its base URL"),
+    ).toBeInTheDocument();
+  });
+
   it("saves a key without ever showing the stored one", async () => {
     vi.mocked(AssistantService.SaveKey).mockResolvedValue(undefined);
     renderPanel();
