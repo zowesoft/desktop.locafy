@@ -579,7 +579,7 @@ func TestTheSavedChatIsCapped(t *testing.T) {
 		if index%2 == 1 {
 			role = "assistant"
 		}
-		if err := service.record(chatID, role, fmt.Sprintf("message %d", index), nil, nil, true); err != nil {
+		if _, err := service.record(chatID, role, fmt.Sprintf("message %d", index), nil, nil, true); err != nil {
 			t.Fatalf("record: %v", err)
 		}
 	}
@@ -675,6 +675,67 @@ func TestANewChatKeepsTheOldOneInThePicker(t *testing.T) {
 	}
 	if len(chats) != 2 {
 		t.Fatalf("chats = %+v, want both chats in the list", chats)
+	}
+}
+
+func TestAQuestionWithoutAnAnswerIsDroppedAndNotSent(t *testing.T) {
+	calls, seen := 0, ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(body, []byte(`"stream":true`)) {
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"[]"}}]}`)
+			return
+		}
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"message":"no credit"}}`)
+			return
+		}
+		seen = string(body)
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Done\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	service, _, _ := newAssistant(t, server.URL)
+	if _, err := service.SaveSettings(Settings{Provider: ProviderOpenAI, Model: "gpt-test"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := service.SaveKey(ProviderOpenAI, "sk-test"); err != nil {
+		t.Fatalf("save key: %v", err)
+	}
+
+	if _, err := service.Ask("this one fails"); err == nil {
+		t.Fatal("ask = nil, want the provider's refusal")
+	}
+	history, err := service.History()
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(history) != 0 {
+		t.Fatalf("history = %+v, want the unanswered question dropped", history)
+	}
+
+	if _, err := service.Ask("this one works"); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if strings.Contains(seen, "this one fails") {
+		t.Fatalf("request = %q, want no failed question in the context", seen)
+	}
+	history, err = service.History()
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(history) != 2 || history[0].Text != "this one works" {
+		t.Fatalf("history = %+v, want only the finished exchange", history)
+	}
+	chats, err := service.Chats()
+	if err != nil {
+		t.Fatalf("chats: %v", err)
+	}
+	if len(chats) != 1 || chats[0].Title != "this one works" {
+		t.Fatalf("chats = %+v, want the title of the answered question", chats)
 	}
 }
 

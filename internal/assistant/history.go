@@ -245,9 +245,14 @@ func (s *Service) createChat() (Chat, error) {
 	return chat, nil
 }
 
-// record saves one message in chatID. A failure is reported: the chat and the
-// screen must agree, or a restart would lose what the owner just read.
-func (s *Service) record(chatID, role, text string, tools, suggestions []string, complete bool) error {
+// record saves one message in chatID and returns its row id. A failure is
+// reported: the chat and the screen must agree, or a restart would lose what
+// the owner just read.
+func (s *Service) record(
+	chatID, role, text string,
+	tools, suggestions []string,
+	complete bool,
+) (int64, error) {
 	done := 1
 	if !complete {
 		done = 0
@@ -257,35 +262,57 @@ func (s *Service) record(chatID, role, text string, tools, suggestions []string,
 	// its cap, even when a write fails.
 	tx, err := s.database.Begin()
 	if err != nil {
-		return fmt.Errorf("save the assistant message: %w", err)
+		return 0, fmt.Errorf("save the assistant message: %w", err)
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.Exec(`
+	inserted, err := tx.Exec(`
 		INSERT INTO assistant_messages (chat_id, role, text, tools, suggestions, complete)
 		VALUES (?, ?, ?, ?, ?, ?)`,
-		chatID, role, text, encodeList(tools), encodeList(suggestions), done); err != nil {
-		return fmt.Errorf("save the assistant message: %w", err)
+		chatID, role, text, encodeList(tools), encodeList(suggestions), done)
+	if err != nil {
+		return 0, fmt.Errorf("save the assistant message: %w", err)
+	}
+	id, err := inserted.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("save the assistant message: %w", err)
 	}
 	if _, err := tx.Exec(`
 		DELETE FROM assistant_messages
 		WHERE chat_id = ? AND id NOT IN (
 			SELECT id FROM assistant_messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?)`,
 		chatID, chatID, maxSavedMessages); err != nil {
-		return fmt.Errorf("trim the assistant chat: %w", err)
+		return 0, fmt.Errorf("trim the assistant chat: %w", err)
 	}
 	// The first question names the chat, so the picker shows what it was about.
 	if role == "user" {
 		if _, err := tx.Exec(`
 			UPDATE assistant_chats SET title = ?
 			WHERE id = ? AND title = ''`, firstLine(text), chatID); err != nil {
-			return fmt.Errorf("name the assistant chat: %w", err)
+			return 0, fmt.Errorf("name the assistant chat: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("save the assistant message: %w", err)
+		return 0, fmt.Errorf("save the assistant message: %w", err)
 	}
-	return nil
+	return id, nil
+}
+
+// forget removes one saved message. A question that never got an answer is
+// dropped, so the saved chat holds only finished exchanges. When that question
+// was the chat's only message, the chat loses the title it gave it.
+func (s *Service) forget(id int64) {
+	var chatID string
+	if err := s.database.QueryRow(`SELECT chat_id FROM assistant_messages WHERE id = ?`, id).Scan(&chatID); err != nil {
+		return
+	}
+	if _, err := s.database.Exec(`DELETE FROM assistant_messages WHERE id = ?`, id); err != nil {
+		return
+	}
+	_, _ = s.database.Exec(`
+		UPDATE assistant_chats SET title = ''
+		WHERE id = ? AND NOT EXISTS (
+			SELECT 1 FROM assistant_messages WHERE chat_id = assistant_chats.id)`, chatID)
 }
 
 // past reads the saved messages of chatID and pairs each question with its

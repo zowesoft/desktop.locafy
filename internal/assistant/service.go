@@ -297,7 +297,8 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	if err := s.record(chatID, "user", text, nil, nil, true); err != nil {
+	question, err := s.record(chatID, "user", text, nil, nil, true)
+	if err != nil {
 		return Answer{}, err
 	}
 
@@ -317,10 +318,13 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 		// A stopped answer keeps the text that arrived and is not counted: the
 		// owner asked for it to end, not for a result. It is saved as partial,
 		// so it shows again but never joins the context.
-		_ = s.record(chatID, "assistant", reply, used, nil, false)
+		_, _ = s.record(chatID, "assistant", reply, used, nil, false)
 		return Answer{Text: reply, Provider: current.Provider, Model: current.Model, Tools: used, Stopped: true}, nil
 	}
 	if err != nil {
+		// A question that never got an answer is dropped: it would otherwise sit
+		// in the saved chat with nothing under it.
+		s.forget(question)
 		return Answer{}, err
 	}
 	if err := s.countRequest(); err != nil {
@@ -330,7 +334,7 @@ func (s *Service) Ask(prompt string) (Answer, error) {
 	// The follow-ups follow this answer, so they come from the model that wrote
 	// it. A failure here leaves the answer alone and shows no button.
 	suggestions := s.suggestions(ctx, current, key, text, reply)
-	if err := s.record(chatID, "assistant", reply, used, suggestions, true); err != nil {
+	if _, err := s.record(chatID, "assistant", reply, used, suggestions, true); err != nil {
 		return Answer{}, err
 	}
 
